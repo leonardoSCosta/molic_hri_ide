@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>MoLIC-HRI IDE — Mermaid External Diagram Editor</title>
+  </head>
+  <body>
+    <div id="app">
+      <header class="topbar">
+        <div class="brand">
+          <span class="brand-badge">MoLIC-HRI</span>
+          <span class="brand-sub">Mermaid v11 Plugin &amp; Live IDE</span>
+        </div>
+
+        <div class="toolbar-group">
+          <label class="control-label" for="example-select">Exemplo:</label>
+          <select id="example-select" class="select-input"></select>
+
+          <label class="strict-toggle" title="Quando ativado, violações semânticas impedem a renderização do diagrama">
+            <input type="checkbox" id="strict-mode-toggle" />
+            <span>Modo estrito</span>
+          </label>
+        </div>
+
+        <div class="toolbar-actions">
+          <input type="file" id="import-file-input" accept=".molic,.txt,.mmd" hidden />
+          <button id="btn-reset-layout" class="btn btn-secondary" title="Remover posições manuais e voltar ao layout automático">
+            Resetar layout
+          </button>
+          <button id="btn-import" class="btn btn-secondary" title="Importar arquivo .molic">
+            Importar .molic
+          </button>
+          <button id="btn-download-molic" class="btn btn-secondary" title="Salvar código fonte .molic">
+            Baixar .molic
+          </button>
+          <button id="btn-copy-mermaid" class="btn btn-secondary" title="Copiar bloco Mermaid para Markdown">
+            Copiar Mermaid
+          </button>
+          <button id="btn-export-svg" class="btn btn-primary" title="Exportar diagrama em SVG">
+            Exportar SVG
+          </button>
+          <button id="btn-export-png" class="btn btn-primary" title="Exportar diagrama em PNG">
+            Exportar PNG
+          </button>
+        </div>
+      </header>
+
+      <main class="workspace">
+        <section class="editor-pane">
+          <div class="pane-header">
+            <span>Código MoLIC-HRI DSL</span>
+            <span id="status-pill" class="status-pill status-ok">Pronto</span>
+          </div>
+
+          <div class="editor-container">
+            <div id="line-gutter" class="line-gutter" aria-hidden="true">1</div>
+            <textarea
+              id="code-editor"
+              class="code-editor"
+              spellcheck="false"
+              autocomplete="off"
+              autocorrect="off"
+              autocapitalize="off"
+              aria-label="Editor de código MoLIC-HRI"
+            ></textarea>
+          </div>
+
+          <div class="diagnostics-pane">
+            <div class="diagnostics-header">
+              <span>Diagnósticos</span>
+              <span id="diagnostics-count" class="diagnostics-count">0 problemas</span>
+            </div>
+            <ul id="diagnostics-list" class="diagnostics-list">
+              <li class="diag-empty">Nenhum erro ou aviso encontrado.</li>
+            </ul>
+          </div>
+        </section>
+
+        <section class="preview-pane">
+          <div class="pane-header">
+            <span>Visualização SVG (Mermaid) <small class="pane-hint">· Arraste nós ou rótulos para ajustar posições</small></span>
+            <span id="zoom-indicator" class="zoom-indicator">100%</span>
+          </div>
+
+          <div id="preview-viewport" class="preview-viewport">
+            <div id="preview-stage" class="preview-stage"></div>
+          </div>
+
+          <div class="zoom-controls" aria-label="Controles de zoom">
+            <button id="btn-zoom-in" class="zoom-btn" title="Aumentar zoom">+</button>
+            <button id="btn-zoom-out" class="zoom-btn" title="Diminuir zoom">−</button>
+            <button id="btn-zoom-reset" class="zoom-btn" title="Resetar para 100%">100%</button>
+            <button id="btn-zoom-fit" class="zoom-btn" title="Ajustar à tela">Fit</button>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
+
