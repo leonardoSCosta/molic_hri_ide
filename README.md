@@ -1,5 +1,7 @@
 # MoLIC-HRI Mermaid Plugin & Web IDE
 
+[![Live Web IDE](https://img.shields.io/badge/Live%20Web%20IDE-GitHub%20Pages-2563eb?style=for-the-badge&logo=githubpages&logoColor=white)](https://leonardoscosta.github.io/molic_hri_ide/)
+
 External diagram plugin for **Mermaid v11+** (`mermaid.registerExternalDiagrams`) and an interactive Vite-based Web IDE for creating and editing **MoLIC-HRI** (*Modeling Language for Interaction as Conversation in Human-Robot Interaction*) diagrams, ready for GitHub Pages deployment.
 
 ## Features
