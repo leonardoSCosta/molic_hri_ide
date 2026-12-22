@@ -2,12 +2,13 @@ export interface MolicExample {
   id: string;
   label: string;
   code: string;
+  careCode: string;
 }
 
 export const EXAMPLES: MolicExample[] = [
   {
     id: 'referencia',
-    label: 'Referência (Cruzamento Simplificado)',
+    label: 'Referência (Cruzamento + Figuras 32/33)',
     code: `molic
   opening Start
 
@@ -62,6 +63,34 @@ export const EXAMPLES: MolicExample[] = [
   }
 
   RetomarNavegacao --> End : es: _`,
+    careCode: `care
+  columns 1
+
+  %% Figura 32 – Exemplo de signo multimodal exibido pelo robô
+  sign NotificarErroGrave "notificar erro grave" {
+    C [par, tw] {
+      C [seq, tw'] {
+        Mov "Parada brusca"
+        AI "Som de erro grave"
+      }
+      LE "LEDs piscando em vermelho indicando erro"
+    }
+  }
+
+  %% Figura 33 – Exemplo de signo multimodal capturado pelo sistema de percepção
+  sign PassagemLiberada "passagem liberada" {
+    E [1, -] {
+      C [par, tw] {
+        Cam "Pedestre não detectado"
+        L "Nenhum obstáculo na região do activity space"
+      }
+      C [par, tw] {
+        Cam "Pedestre detectado"
+        Map "Local da detecção fora do activity space"
+        L "Nenhum obstáculo na região do activity space"
+      }
+    }
+  }`,
   },
   {
     id: 'cruzamento',
@@ -136,6 +165,56 @@ export const EXAMPLES: MolicExample[] = [
   }
 
   RetomarNavegacao --> End : es: _`,
+    careCode: `care
+  columns 2
+
+  sign "aproximar de ponto cego" {
+    C [par, tw] {
+      MOV "Trajeto no lado social"
+      VEL "Velocidade máxima de 0,4 m/s"
+      LE "LEDs laterais piscando em amarelo (alerta)"
+      IA "Indicando proximidade emitido 1 vez a cada 5s"
+    }
+  }
+
+  sign "indicar sucesso" {
+    C [par, tw] {
+      VEL "Restrição de velocidade removida"
+      IA "Som indicando sucesso na interação"
+      LE "Piscar LEDs em verde"
+    }
+  }
+
+  sign "notificar preferência de passagem" {
+    C [par, tw] {
+      LE "LEDs rotacionando em verde"
+      E [1, -] {
+        F "Depois de você"
+        D "Fique à vontade para entrar"
+      }
+    }
+  }
+
+  sign "passagem segura forçada" {
+    C [par, tw] {
+      VEL "Velocidade máxima de 0,2 m/s"
+      LE "Indicação visual de passagem forçada"
+      R [seq, tw] {
+        F "Com licença, estou passando."
+        IA "Alerta similar a um veículo pesado"
+      }
+    }
+  }
+
+  sign "pedir licença" {
+    C [par, tw] {
+      LE "LEDs pulsando em amarelo"
+      E [1, -] {
+        F "Por favor, libere a passagem"
+        D "Por favor, libere a passagem!"
+      }
+    }
+  }`,
   },
   {
     id: 'corredor',
@@ -243,6 +322,54 @@ export const EXAMPLES: MolicExample[] = [
   ForkSensorial --> EndSensorial : es: {pedestre saiu do corredor}
   ForkSensorial --> ComunicarFalha : es: {falha sensorial detectada}
   ComunicarFalha --> EndSensorial : es: _`,
+    careCode: `care
+  columns 2
+
+  sign "indicar lado de passagem" {
+    C [seq, tw'] {
+      LE "Indicação visual de mudança de direção"
+      MOV "Trajeto social no lado correto de passagem"
+      R [1, -] {
+        F "Passe pelo lado X"
+        D "Passe pelo lado X escrito no display"
+      }
+    }
+  }
+
+  sign "indicar passagem livre normal" {
+    C [par, tw] {
+      VEL "Velocidade máxima de 0,4 m/s"
+      LE "Indicação visual de passagem livre"
+    }
+  }
+
+  sign "indicar passagem livre estreita" {
+    C [par, tw] {
+      VEL "Velocidade máxima de 0,3 m/s"
+      LE "Indicação visual de passagem livre"
+    }
+  }
+
+  sign "indicar falha de percepção" {
+    C [seq, tw'] {
+      MOV "Parada brusca durante 2s"
+      R [seq, tw] {
+        IA "Som indicando falha grave"
+        F "Falha detectada"
+      }
+    }
+  }
+
+  sign "advertir violação social <intensidade>" {
+    C [par, tw'] {
+      MOV "Parada suave durante 3s"
+      LE "Piscar LEDs em <amarelo, laranja, vermelho>"
+      E [1, -] {
+        IA "Som indicando gravidade do erro <intensidade>"
+        F "Desculpe pelo incômodo"
+      }
+    }
+  }`,
   },
   {
     id: 'recepcao',
@@ -299,6 +426,67 @@ export const EXAMPLES: MolicExample[] = [
 
   AgradecerSeguir --> EndActivity : es: região ultrapassada
   SeguirCautela --> EndActivity : es: região ultrapassada`,
+    careCode: `care
+  columns 2
+
+  %% Entrada (percepção)
+  sign "passagem por activity space na rota atual" {
+    C [seq, tw] {
+      Cam "Detecção de pedestre"
+      Map "Local da detecção é um activity space"
+      T "Cruza local do activity space"
+    }
+  }
+
+  sign "passagem liberada" {
+    E [1, -] {
+      C [par, tw] {
+        Cam "Pedestre não detectado"
+        L "Nenhum obstáculo na região do activity space"
+      }
+      C [par, tw] {
+        Cam "Pedestre detectado"
+        Map "Local da detecção fora do activity space"
+        L "Nenhum obstáculo na região do activity space"
+      }
+    }
+  }
+
+  %% Saída (robô)
+  sign "navegação social passiva" {
+    C [par, inf] {
+      LE "LEDs indicando direção de movimento"
+      MOV "Trajetória social pelo módulo SM + ORCA"
+    }
+  }
+
+  sign "solicitar passagem" {
+    C [seq, tw] {
+      IA "Indicando chegada"
+      LE "LEDs pulsando em amarelo"
+      E [1, -] {
+        F "Com licença"
+        D "Com licença"
+      }
+    }
+  }
+
+  sign "agradecer" {
+    C [seq, tw] {
+      F "Obrigado!"
+      LE "Pulso único em verde"
+    }
+  }
+
+  sign "passagem segura forçada" {
+    C [par, tw'] {
+      VEL "Velocidade máxima de 0,2 m/s"
+      LE "LEDs formam duas barras de progresso partindo da frente"
+      R [seq, tw] {
+        F "Com licença, estou passando."
+        IA "Alerta similar a um veículo pesado"
+      }
+    }
+  }`,
   },
 ];
-

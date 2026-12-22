@@ -24,14 +24,14 @@
         </div>
 
         <div class="toolbar-actions">
-          <input type="file" id="import-file-input" accept=".molic,.txt,.mmd" hidden />
+          <input type="file" id="import-file-input" accept=".molic,.care,.txt,.mmd" hidden />
           <button id="btn-reset-layout" class="btn btn-secondary" title="Remover posições manuais e voltar ao layout automático">
             Resetar layout
           </button>
-          <button id="btn-import" class="btn btn-secondary" title="Importar arquivo .molic">
-            Importar .molic
+          <button id="btn-import" class="btn btn-secondary" title="Importar arquivo .molic ou .care">
+            Importar
           </button>
-          <button id="btn-download-molic" class="btn btn-secondary" title="Salvar código fonte .molic">
+          <button id="btn-download-molic" class="btn btn-secondary" title="Salvar código fonte">
             Baixar .molic
           </button>
           <button id="btn-copy-mermaid" class="btn btn-secondary" title="Copiar bloco Mermaid para Markdown">
@@ -48,8 +48,15 @@
 
       <main class="workspace">
         <section class="editor-pane">
-          <div class="pane-header">
-            <span>Código MoLIC-HRI DSL</span>
+          <div class="pane-header editor-pane-header">
+            <div class="editor-tabs" role="tablist" aria-label="Tipo de diagrama">
+              <button id="tab-molic" class="editor-tab active" type="button" role="tab" aria-selected="true">
+                Diagrama MoLIC
+              </button>
+              <button id="tab-care" class="editor-tab" type="button" role="tab" aria-selected="false">
+                Signos CARE
+              </button>
+            </div>
             <span id="status-pill" class="status-pill status-ok">Pronto</span>
           </div>
 
@@ -79,7 +86,7 @@
 
         <section class="preview-pane">
           <div class="pane-header">
-            <span>Visualização SVG (Mermaid) <small class="pane-hint">· Arraste nós ou rótulos para ajustar posições</small></span>
+            <span>Visualização SVG (Mermaid) <small class="pane-hint">· Arraste elementos para ajustar posições</small></span>
             <span id="zoom-indicator" class="zoom-indicator">100%</span>
           </div>
 

@@ -1,5 +1,14 @@
 import type { ExternalDiagramDefinition } from 'mermaid';
 import type { DiagramDB, ParserDefinition } from 'mermaid/dist/diagram-api/types.js';
+import {
+  careDb,
+  CareDB,
+  careDiagram,
+  careParser,
+  CareParser,
+  careRenderer,
+  careStyles,
+} from './care';
 import { db, MolicDB } from './db';
 import { MolicParser, parser } from './parser';
 import { renderer } from './renderer';
@@ -19,6 +28,25 @@ export const molicDiagram: ExternalDiagramDefinition = {
   }),
 };
 
-export { db, MolicDB, MolicParser, parser, renderer, styles };
-export * from './types';
+export const molicHriDiagrams: ExternalDiagramDefinition[] = [
+  molicDiagram,
+  careDiagram,
+];
 
+export {
+  careDb,
+  CareDB,
+  careDiagram,
+  careParser,
+  CareParser,
+  careRenderer,
+  careStyles,
+  db,
+  MolicDB,
+  MolicParser,
+  parser,
+  renderer,
+  styles,
+};
+export * from './care/types';
+export * from './types';
