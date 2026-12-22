@@ -721,23 +721,89 @@ export const renderer: DiagramRenderer = {
       const pos = nodePosMap.get(node.id)!;
       const meta = nodeMetaMap.get(node.id)!;
 
-      const getEffectiveArrivalX = (e: MolicEdge): number => {
+      interface ArrivalSortKey {
+        group: number;
+        primary: number;
+        secondary: number;
+      }
+
+      const getArrivalSortKey = (e: MolicEdge): ArrivalSortKey => {
         const sourcePos = nodePosMap.get(e.source);
         const sourceMeta = nodeMetaMap.get(e.source);
-        if (!sourcePos || !sourceMeta) return 0;
+        if (!sourcePos || !sourceMeta) {
+          return { group: 2, primary: 0, secondary: 0 };
+        }
         const info = getBackEdgeInfo(sourcePos, pos, sourceMeta, meta, false);
         if (info.isBackEdge && info.detourX !== undefined) {
-          return info.detourX;
+          return {
+            group: info.detourX < pos.x ? 0 : 4,
+            primary: info.detourX,
+            secondary: 0,
+          };
         }
-        return (
+
+        const isCustom = Boolean(
+          activeDb.getNodePosition(e.source) ||
+            activeDb.getNodePosition(e.target)
+        );
+        const startX =
           outgoingSlots.get(e.source)?.get(e.id) ??
           (sourceMeta.node.type === 'feedback_process'
             ? getFeedbackSquareX(sourcePos, sourceMeta)
-            : sourcePos.x)
-        );
+            : sourcePos.x);
+        const startY = sourcePos.y + sourceMeta.height / 2;
+        const endY = pos.y - meta.height / 2;
+
+        let approachX = startX;
+        let bendY = (startY + endY) / 2;
+        let usedDagreLane = false;
+
+        if (!isCustom) {
+          const edgeLayout = g.edge(e.source, e.target, e.id);
+          const dagrePts = edgeLayout?.points?.map((p) => ({ x: p.x, y: p.y }));
+          if (dagrePts && dagrePts.length > 2) {
+            const interior = dagrePts
+              .slice(1, -1)
+              .filter((p) => p.y > startY + 8 && p.y < endY - 8);
+            if (interior.length > 0) {
+              const lastInterior = interior[interior.length - 1];
+              approachX = lastInterior.x;
+              bendY = Math.max(
+                lastInterior.y,
+                (lastInterior.y + endY) / 2 - 8
+              );
+              usedDagreLane = true;
+            }
+          }
+        }
+
+        // Left group: order lanes left-to-right (or lowest bendY first on custom routes)
+        if (approachX < pos.x - 10) {
+          return usedDagreLane
+            ? { group: 1, primary: approachX, secondary: -bendY }
+            : { group: 1, primary: -bendY, secondary: approachX };
+        }
+        // Center group: straight down ordered by approachX
+        if (Math.abs(approachX - pos.x) <= 10) {
+          return { group: 2, primary: approachX, secondary: bendY };
+        }
+        // Right group: highest horizontal bar (smallest bendY) gets leftmost port
+        // so upper bypass lines (e.g. ForkCruzamento -> RetomarNavegacao) never cross lower ones
+        return { group: 3, primary: bendY, secondary: approachX };
       };
 
-      inEdges.sort((a, b) => getEffectiveArrivalX(a) - getEffectiveArrivalX(b));
+      const sortKeys = new Map<string, ArrivalSortKey>();
+      for (const e of inEdges) {
+        sortKeys.set(e.id, getArrivalSortKey(e));
+      }
+
+      inEdges.sort((a, b) => {
+        const ka = sortKeys.get(a.id)!;
+        const kb = sortKeys.get(b.id)!;
+        if (ka.group !== kb.group) return ka.group - kb.group;
+        if (ka.primary !== kb.primary) return ka.primary - kb.primary;
+        return ka.secondary - kb.secondary;
+      });
       const slotMap = new Map<string, number>();
       const count = inEdges.length;
 

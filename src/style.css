@@ -95,6 +95,23 @@ body {
   cursor: pointer;
 }
 
+.file-name-input {
+  background: var(--bg-pane);
+  color: var(--text-primary);
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  padding: 6px 10px;
+  font-size: 12.5px;
+  min-width: 170px;
+  max-width: 260px;
+  outline: none;
+  transition: border-color 0.15s ease;
+}
+
+.file-name-input:focus {
+  border-color: var(--accent);
+}
+
 .strict-toggle {
   display: inline-flex;
   align-items: center;

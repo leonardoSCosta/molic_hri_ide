@@ -441,5 +441,103 @@ molic
     const serialized = svg.outerHTML;
     expect(serialized).toContain('&lt;timeout&gt;');
   });
+
+  it('orders incoming edges to RetomarNavegacao so ForkCruzamento is leftmost without crossings', () => {
+    const cruzamento = EXAMPLES.find((e) => e.id === 'cruzamento')!;
+
+    const parsePathPoints = (svg: HTMLElement, edgeId: string) => {
+      const d = svg
+        .querySelector(`path[data-edge-id="${edgeId}"]`)!
+        .getAttribute('d')!;
+      return Array.from(
+        d.matchAll(/[ML]\s*(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)/g)
+      ).map((m) => ({ x: Number(m[1]), y: Number(m[2]) }));
+    };
+
+    const assertNoCrossings = (svg: HTMLElement, edgeIds: string[]) => {
+      const toSegments = (pts: { x: number; y: number }[]) =>
+        pts.slice(0, -1).map((a, idx) => ({ a, b: pts[idx + 1] }));
+      const segmentsCross = (
+        s1: { a: { x: number; y: number }; b: { x: number; y: number } },
+        s2: { a: { x: number; y: number }; b: { x: number; y: number } }
+      ) => {
+        const s1Horiz = Math.abs(s1.a.y - s1.b.y) < 0.5;
+        const s2Horiz = Math.abs(s2.a.y - s2.b.y) < 0.5;
+        if (s1Horiz === s2Horiz) return false;
+        const h = s1Horiz ? s1 : s2;
+        const v = s1Horiz ? s2 : s1;
+        const hMinX = Math.min(h.a.x, h.b.x);
+        const hMaxX = Math.max(h.a.x, h.b.x);
+        const vMinY = Math.min(v.a.y, v.b.y);
+        const vMaxY = Math.max(v.a.y, v.b.y);
+        return v.a.x > hMinX && v.a.x < hMaxX && h.a.y > vMinY && h.a.y < vMaxY;
+      };
+
+      const paths = edgeIds.map((id) => parsePathPoints(svg, id));
+      for (let i = 0; i < paths.length; i++) {
+        for (let j = i + 1; j < paths.length; j++) {
+          for (const s1 of toSegments(paths[i])) {
+            for (const s2 of toSegments(paths[j])) {
+              expect(segmentsCross(s1, s2)).toBe(false);
+            }
+          }
+        }
+      }
+      return paths;
+    };
+
+    // 1. Default Dagre layout
+    parseWithFreshDb(cruzamento.code, true);
+    document.body.innerHTML = '<svg id="test-svg-cruz-default"></svg>';
+    renderer.draw(cruzamento.code, 'test-svg-cruz-default', '11.4.0', {
+      db,
+    } as unknown as Diagram);
+
+    const svgDefault = document.getElementById('test-svg-cruz-default')!;
+    const getEdgeId = (src: string, dst: string) =>
+      db.getEdges().find((e) => e.source === src && e.target === dst)!.id;
+    const eTop = getEdgeId('ForkCruzamento', 'RetomarNavegacao');
+    const eMid = getEdgeId('ForkTrajeto', 'RetomarNavegacao');
+    const eBot = getEdgeId('ForcarPassagem', 'RetomarNavegacao');
+
+    const [pTop1, pMid1, pBot1] = assertNoCrossings(svgDefault, [
+      eTop,
+      eMid,
+      eBot,
+    ]);
+    const endX = (pts: { x: number; y: number }[]) => pts[pts.length - 1].x;
+    expect(endX(pTop1)).toBeLessThan(endX(pMid1));
+    expect(endX(pMid1)).toBeLessThan(endX(pBot1));
+
+    // 2. Manually repositioned layout (RetomarNavegacao shifted left, ForcarPassagem shifted right below ForkTrajeto)
+    const getPos = (svg: HTMLElement, id: string) => {
+      const el = svg.querySelector(`[data-node-id="${id}"]`)!;
+      return {
+        x: Number(el.getAttribute('data-x')),
+        y: Number(el.getAttribute('data-y')),
+      };
+    };
+    const retPos = getPos(svgDefault, 'RetomarNavegacao');
+    const forcarPos = getPos(svgDefault, 'ForcarPassagem');
+    const manualCode = `${cruzamento.code}\n\n  %% @pos RetomarNavegacao ${Math.max(90, Math.round(retPos.x - 90))},${Math.round(retPos.y)}\n  %% @pos ForcarPassagem ${Math.round(forcarPos.x + 80)},${Math.round(forcarPos.y)}\n`;
+    parseWithFreshDb(manualCode, true);
+    document.body.innerHTML = '<svg id="test-svg-cruz-manual"></svg>';
+    renderer.draw(manualCode, 'test-svg-cruz-manual', '11.4.0', {
+      db,
+    } as unknown as Diagram);
+
+    const svgManual = document.getElementById('test-svg-cruz-manual')!;
+    const eTop2 = getEdgeId('ForkCruzamento', 'RetomarNavegacao');
+    const eMid2 = getEdgeId('ForkTrajeto', 'RetomarNavegacao');
+    const eBot2 = getEdgeId('ForcarPassagem', 'RetomarNavegacao');
+
+    const [pTop2, pMid2, pBot2] = assertNoCrossings(svgManual, [
+      eTop2,
+      eMid2,
+      eBot2,
+    ]);
+    expect(endX(pTop2)).toBeLessThan(endX(pMid2));
+    expect(endX(pMid2)).toBeLessThan(endX(pBot2));
+  });
 });
 

@@ -17,6 +17,10 @@ type EditorTab = 'molic' | 'care';
 
 const STORAGE_CODE_KEY = 'molic_hri_ide_code_v1';
 const STORAGE_CARE_CODE_KEY = 'molic_hri_ide_care_code_v1';
+const STORAGE_MOLIC_FILENAME_KEY = 'molic_hri_ide_molic_filename_v1';
+const STORAGE_CARE_FILENAME_KEY = 'molic_hri_ide_care_filename_v1';
+const STORAGE_MOLIC_EXAMPLE_KEY = 'molic_hri_ide_molic_example_v1';
+const STORAGE_CARE_EXAMPLE_KEY = 'molic_hri_ide_care_example_v1';
 const STORAGE_TAB_KEY = 'molic_hri_ide_tab_v1';
 const STORAGE_EXAMPLE_KEY = 'molic_hri_ide_example_v1';
 const STORAGE_STRICT_KEY = 'molic_hri_ide_strict_v1';
@@ -24,6 +28,7 @@ const STORAGE_STRICT_KEY = 'molic_hri_ide_strict_v1';
 const codeEditor = document.getElementById('code-editor') as HTMLTextAreaElement;
 const lineGutter = document.getElementById('line-gutter') as HTMLDivElement;
 const exampleSelect = document.getElementById('example-select') as HTMLSelectElement;
+const currentFileNameInput = document.getElementById('current-file-name') as HTMLInputElement;
 const strictToggle = document.getElementById('strict-mode-toggle') as HTMLInputElement;
 const diagnosticsList = document.getElementById('diagnostics-list') as HTMLUListElement;
 const diagnosticsCount = document.getElementById('diagnostics-count') as HTMLSpanElement;
@@ -52,6 +57,10 @@ const btnZoomFit = document.getElementById('btn-zoom-fit') as HTMLButtonElement;
 let activeTab: EditorTab = 'molic';
 let molicBuffer = '';
 let careBuffer = '';
+let molicFileName = '';
+let careFileName = '';
+let molicExampleId = '';
+let careExampleId = '';
 
 let renderSeq = 0;
 let renderTimer: number | undefined;
@@ -84,6 +93,46 @@ function detectDiagramKind(source: string): EditorTab {
   return /^\s*care\b/.test(source) ? 'care' : 'molic';
 }
 
+function getExportBaseName(rawName: string, fallback: string): string {
+  const withoutExt = rawName.trim().replace(/\.(molic|care|txt|mmd)$/i, '');
+  const safe = withoutExt.replace(/[\\/:*?"<>|]+/g, '_').trim();
+  return safe || fallback;
+}
+
+function getActiveExportName(kind: 'source' | 'svg' | 'png'): string {
+  const isCare = activeTab === 'care';
+  const activeExId = isCare ? careExampleId : molicExampleId;
+  const activeFileName = (isCare ? careFileName : molicFileName).trim();
+  const matchedExample = activeExId
+    ? EXAMPLES.find((e) => e.id === activeExId)
+    : undefined;
+
+  const isBuiltInUnrenamed = Boolean(
+    matchedExample && activeFileName === matchedExample.label
+  );
+
+  const fallback = isCare ? 'care-diagram' : 'molic-diagram';
+  const baseName = isBuiltInUnrenamed
+    ? matchedExample!.id
+    : getExportBaseName(activeFileName, fallback);
+
+  if (kind === 'source') {
+    const ext = isCare ? 'care' : 'molic';
+    return `${baseName}.${ext}`;
+  }
+  const suffix = isBuiltInUnrenamed && isCare ? '-care' : '';
+  return `${baseName}${suffix}.${kind}`;
+}
+
+function syncFileMetaUI(): void {
+  const isCareTab = activeTab === 'care';
+  const activeFile = isCareTab ? careFileName : molicFileName;
+  const activeExId = isCareTab ? careExampleId : molicExampleId;
+  currentFileNameInput.value = activeFile;
+  exampleSelect.value =
+    activeExId && EXAMPLES.some((e) => e.id === activeExId) ? activeExId : '';
+}
+
 function saveActiveBuffer(): void {
   if (activeTab === 'care') {
     careBuffer = codeEditor.value;
@@ -101,6 +150,7 @@ function updateTabUI(): void {
   tabCare.classList.toggle('active', isCareTab);
   tabCare.setAttribute('aria-selected', String(isCareTab));
   btnDownloadMolic.textContent = isCareTab ? 'Baixar .care' : 'Baixar .molic';
+  syncFileMetaUI();
 }
 
 function upsertLayoutComment(
@@ -345,7 +395,12 @@ function triggerDownload(blob: Blob, filename: string): void {
 }
 
 async function init(): Promise<void> {
-  // Populate examples dropdown
+  // Populate examples dropdown with a custom/imported placeholder option
+  const customOpt = document.createElement('option');
+  customOpt.value = '';
+  customOpt.textContent = '— Arquivo importado —';
+  exampleSelect.appendChild(customOpt);
+
   for (const ex of EXAMPLES) {
     const opt = document.createElement('option');
     opt.value = ex.id;
@@ -362,7 +417,6 @@ async function init(): Promise<void> {
   const savedExample = localStorage.getItem(STORAGE_EXAMPLE_KEY) || EXAMPLES[0].id;
   const initialExample =
     EXAMPLES.find((e) => e.id === savedExample) ?? EXAMPLES[0];
-  exampleSelect.value = initialExample.id;
 
   const savedMolic = localStorage.getItem(STORAGE_CODE_KEY);
   const savedCare = localStorage.getItem(STORAGE_CARE_CODE_KEY);
@@ -375,6 +429,26 @@ async function init(): Promise<void> {
     savedCare && savedCare.trim().length > 0
       ? savedCare
       : initialExample.careCode;
+
+  const savedMolicEx = localStorage.getItem(STORAGE_MOLIC_EXAMPLE_KEY);
+  const savedCareEx = localStorage.getItem(STORAGE_CARE_EXAMPLE_KEY);
+  molicExampleId =
+    savedMolicEx !== null ? savedMolicEx : initialExample.id;
+  careExampleId =
+    savedCareEx !== null ? savedCareEx : initialExample.id;
+
+  const savedMolicFile = localStorage.getItem(STORAGE_MOLIC_FILENAME_KEY);
+  const savedCareFile = localStorage.getItem(STORAGE_CARE_FILENAME_KEY);
+  const molicMatchedEx = EXAMPLES.find((e) => e.id === molicExampleId);
+  const careMatchedEx = EXAMPLES.find((e) => e.id === careExampleId);
+  molicFileName =
+    savedMolicFile && savedMolicFile.trim().length > 0
+      ? savedMolicFile
+      : molicMatchedEx?.label ?? initialExample.label;
+  careFileName =
+    savedCareFile && savedCareFile.trim().length > 0
+      ? savedCareFile
+      : careMatchedEx?.label ?? initialExample.label;
 
   const savedTab = localStorage.getItem(STORAGE_TAB_KEY);
   activeTab = savedTab === 'care' ? 'care' : 'molic';
@@ -425,11 +499,32 @@ async function init(): Promise<void> {
     localStorage.setItem(STORAGE_EXAMPLE_KEY, chosen.id);
     molicBuffer = chosen.code;
     careBuffer = chosen.careCode;
+    molicExampleId = chosen.id;
+    careExampleId = chosen.id;
+    molicFileName = chosen.label;
+    careFileName = chosen.label;
     localStorage.setItem(STORAGE_CODE_KEY, molicBuffer);
     localStorage.setItem(STORAGE_CARE_CODE_KEY, careBuffer);
+    localStorage.setItem(STORAGE_MOLIC_EXAMPLE_KEY, molicExampleId);
+    localStorage.setItem(STORAGE_CARE_EXAMPLE_KEY, careExampleId);
+    localStorage.setItem(STORAGE_MOLIC_FILENAME_KEY, molicFileName);
+    localStorage.setItem(STORAGE_CARE_FILENAME_KEY, careFileName);
     codeEditor.value = activeTab === 'care' ? careBuffer : molicBuffer;
+    syncFileMetaUI();
     updateGutter();
     void renderDiagram(true);
+  });
+
+  // Editable active file name field
+  currentFileNameInput.addEventListener('input', () => {
+    const nextName = currentFileNameInput.value;
+    if (activeTab === 'care') {
+      careFileName = nextName;
+      localStorage.setItem(STORAGE_CARE_FILENAME_KEY, careFileName);
+    } else {
+      molicFileName = nextName;
+      localStorage.setItem(STORAGE_MOLIC_FILENAME_KEY, molicFileName);
+    }
   });
 
   // Strict mode toggle applies to both MoLIC and CARE validators
@@ -468,10 +563,18 @@ async function init(): Promise<void> {
     const detected = detectDiagramKind(text);
     if (detected === 'care') {
       careBuffer = text;
+      careFileName = file.name;
+      careExampleId = '';
       localStorage.setItem(STORAGE_CARE_CODE_KEY, careBuffer);
+      localStorage.setItem(STORAGE_CARE_FILENAME_KEY, careFileName);
+      localStorage.setItem(STORAGE_CARE_EXAMPLE_KEY, careExampleId);
     } else {
       molicBuffer = text;
+      molicFileName = file.name;
+      molicExampleId = '';
       localStorage.setItem(STORAGE_CODE_KEY, molicBuffer);
+      localStorage.setItem(STORAGE_MOLIC_FILENAME_KEY, molicFileName);
+      localStorage.setItem(STORAGE_MOLIC_EXAMPLE_KEY, molicExampleId);
     }
     activeTab = detected;
     localStorage.setItem(STORAGE_TAB_KEY, activeTab);
@@ -483,11 +586,10 @@ async function init(): Promise<void> {
   });
 
   btnDownloadMolic.addEventListener('click', () => {
-    const ext = activeTab === 'care' ? 'care' : 'molic';
     const blob = new Blob([codeEditor.value], {
       type: 'text/plain;charset=utf-8',
     });
-    triggerDownload(blob, `${exampleSelect.value || 'diagrama'}.${ext}`);
+    triggerDownload(blob, getActiveExportName('source'));
   });
 
   btnCopyMermaid.addEventListener('click', async () => {
@@ -506,11 +608,7 @@ async function init(): Promise<void> {
     if (!svg) return;
     const svgText = serializeSvg(svg);
     const blob = new Blob([svgText], { type: 'image/svg+xml;charset=utf-8' });
-    const suffix = activeTab === 'care' ? '-care' : '';
-    triggerDownload(
-      blob,
-      `${exampleSelect.value || 'molic-diagram'}${suffix}.svg`
-    );
+    triggerDownload(blob, getActiveExportName('svg'));
   });
 
   // Export PNG (2x resolution on white background)
@@ -536,11 +634,7 @@ async function init(): Promise<void> {
       ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
       canvas.toBlob((blob) => {
         if (blob) {
-          const suffix = activeTab === 'care' ? '-care' : '';
-          triggerDownload(
-            blob,
-            `${exampleSelect.value || 'molic-diagram'}${suffix}.png`
-          );
+          triggerDownload(blob, getActiveExportName('png'));
         }
       }, 'image/png');
     };
