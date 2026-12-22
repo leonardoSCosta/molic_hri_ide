@@ -146,5 +146,17 @@ export const styles = (): string => `
     stroke: #93c5fd;
     stroke-width: 1px;
   }
+
+  .molic-math-fo {
+    font-family: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+    color: #111827;
+    pointer-events: none;
+    overflow: visible;
+  }
+
+  .molic-math math {
+    font-size: 1em;
+    font-family: "STIX Two Math", "Cambria Math", "Latin Modern Math", math, serif;
+  }
 `;
 

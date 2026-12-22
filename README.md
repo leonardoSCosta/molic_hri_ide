@@ -2,31 +2,32 @@
 
 [![Live Web IDE](https://img.shields.io/badge/Live%20Web%20IDE-GitHub%20Pages-2563eb?style=for-the-badge&logo=githubpages&logoColor=white)](https://leonardoscosta.github.io/molic_hri_ide/)
 
-External diagram plugin for **Mermaid v11+** (`mermaid.registerExternalDiagrams`) and an interactive Vite-based Web IDE for creating and editing **MoLIC-HRI** (*Modeling Language for Interaction as Conversation in Human-Robot Interaction*) diagrams, ready for GitHub Pages deployment.
+External diagram plugin for **Mermaid v11+** (`mermaid.registerExternalDiagrams`) and an interactive Vite-based Web IDE for creating and editing **MoLIC-HRI** (*Modeling Language for Interaction as Conversation in Human-Robot Interaction*) interaction diagrams and recursive **CARE** (*Complementarity, Assignment, Redundancy, Equivalence*) multimodal sign specifications, ready for GitHub Pages deployment.
 
 ## Features
 
-- **Mermaid v11 External Plugin**: Modular TypeScript implementation (`src/molic/`) using `@dagrejs/dagre` and `d3`, also buildable as a standalone ESM library (`dist-lib/`).
-- **Interactive Web IDE**: Split-screen DSL editor with line numbers, diagnostics console, built-in reference examples, toggleable **Strict Mode**, zoom/pan canvas, `.molic` import/export, and **SVG / PNG** export.
-- **Drag-and-Drop Manual Layout**: Drag nodes or edge labels directly in the SVG preview; positions are saved as `%% @pos` and `%% @label` comments in the source code and can be reset anytime via **Resetar layout**.
-- **GitHub Pages Ready**: Automated CI/CD workflow in [deploy.yml](file:///home/leonardo/Repositorios/molic_hri_ide/.github/workflows/deploy.yml).
+- **Two Mermaid v11 External Diagrams**:
+  - `molic`: MoLIC-HRI conversational interaction diagrams (`@dagrejs/dagre` + `d3`).
+  - `care`: Recursive CARE multimodal sign diagrams with state transitions `s → s'`.
+- **Interactive Web IDE**: Split-screen editor with synchronized **MoLIC Diagram** and **CARE Signs** tabs, line numbers, diagnostics console, built-in reference examples, toggleable **Strict Mode**, zoom/pan canvas, `.molic` / `.care` import/export, and **SVG / PNG** export.
+- **Drag-and-Drop Manual Layout**: Drag MoLIC nodes, edge labels, or CARE sign blocks directly in the SVG preview; positions are saved as `%% @pos` and `%% @label` comments and can be cleared anytime via **Resetar layout**.
+- **Standalone Library & GitHub Pages Ready**: Builds as both a web app (`dist/`) and an ESM plugin package (`dist-lib/`), with automated deployment in [deploy.yml](file:///home/leonardo/Repositorios/molic_hri_ide/.github/workflows/deploy.yml).
 
 ## Repository Structure
 
 ```text
 ├── src/
 │   ├── molic/
-│   │   ├── types.ts      # AST interfaces & validation error types
-│   │   ├── db.ts         # State store, position map & semantic validator
-│   │   ├── parser.ts     # Line-by-line MoLIC-HRI parser
-│   │   ├── renderer.ts   # Dagre layout & D3 orthogonal SVG renderer
-│   │   ├── styles.ts     # Embedded SVG CSS styles
-│   │   └── index.ts      # ExternalDiagramDefinition & library exports
-│   ├── examples.ts       # Built-in reference diagrams
-│   ├── main.ts           # Web IDE logic, drag-and-drop & SVG/PNG export
+│   │   ├── types.ts, db.ts, parser.ts, renderer.ts, styles.ts   # MoLIC-HRI diagram
+│   │   ├── care/
+│   │   │   └── types.ts, db.ts, parser.ts, renderer.ts, styles.ts, index.ts   # CARE diagram
+│   │   └── index.ts      # Exports molicDiagram, careDiagram & molicHriDiagrams
+│   ├── examples.ts       # Built-in MoLIC + CARE reference examples
+│   ├── main.ts           # Tabbed Web IDE, drag-and-drop & SVG/PNG export
 │   └── style.css         # IDE styling
 ├── tests/
-│   └── molic.test.ts     # Vitest unit tests (parser, validator & renderer)
+│   ├── molic.test.ts     # MoLIC-HRI unit tests
+│   └── care.test.ts      # CARE unit tests
 ├── index.html            # Web IDE entry page
 └── .github/workflows/deploy.yml
 ```
@@ -50,8 +51,6 @@ Every diagram starts with `molic`. Comments start with `%%`.
 
 #### Scene Body Internals
 
-Inside a `scene` or `alert_scene` block:
-
 ```text
 scene Negotiate "Negotiate Passage" {
   struct: XOR                     %% Optional: SEQ | XOR | AND
@@ -73,8 +72,6 @@ scene Negotiate "Negotiate Passage" {
 | `-.S->` | Social breakdown | Dashed line ending at `[S]` badge on target scene's top border |
 | `-.P->` | Perception breakdown | Dashed line ending at `[P]` badge on target scene's top border |
 
-Edges support bare connections, single-line shorthand, and multi-line attribute blocks (`precond:`, `presup:`, utterance, `perloc:` rendered top-to-bottom):
-
 ```text
 Start --> Negotiate : es: {pedestrian detected}
 
@@ -89,7 +86,7 @@ WaitProcess --> ForkPath
 ForkPath -.S-> AlertScene : es: {timeout exceeded}
 ```
 
-### Validation Rules
+### MoLIC Validation Rules
 
 - **Always blocking (with line number)**: Missing `molic` header, syntax errors, duplicate node IDs, or undeclared node IDs.
 - **Semantic rules** (warnings by default; blocking errors when **Strict Mode** is enabled):
@@ -99,9 +96,80 @@ ForkPath -.S-> AlertScene : es: {timeout exceeded}
   - `opening` cannot have incoming edges; `closing` cannot have outgoing edges.
   - `process` / `feedback_process` cannot connect directly to another `process` / `feedback_process`.
 
+## CARE Multimodal Sign DSL Reference
+
+Every diagram starts with `care`. Multiple signs are arranged in an automatic grid (1 column for a single sign, 2 columns for 2+, overridable with `columns <N>`). Comments start with `%%`.
+
+### Properties & Temporal Relations
+
+- **Blocks**: `C` (`Complementarity`), `A` (`Assignment`), `R` (`Redundancy`), `E` (`Equivalence`), or generic `T`. Blocks can be **nested recursively** to arbitrary depth.
+- **Options `[relation, window]`** (defaults to `[par, tw]` when omitted, matching the LaTeX `care-notation` package):
+  - Relations are normalized to: `par` (`parallel`, `||`), `seq` (`sequential`, `;`, `->`), `1` (`choice`, `selection`), `TR` (`notation`), or `none`.
+  - Key-value syntax is also accepted: `[relation=parallel, window=tw']`.
+  - Pass `-`, `""`, or `none` as the window (e.g. `E [1, -]`) to hide the bottom-right temporal window label.
+- **Modalities**: `<MOD> "<description>"` (or bare `<MOD>` without description).
+- **Signs / Transitions**: `sign [Id] "<action>" [(from -> to)] { <root CARE block> }` (alias: `transition`). States default to `(s -> s')`. A bare root CARE block at top level omits the `s → s'` arrow.
+
+### Example (Recursive Output & Input Signs)
+
+```text
+care
+  columns 1
+
+  sign NotificarErroGrave "notificar erro grave" {
+    C [par, tw] {
+      C [seq, tw'] {
+        Mov "Parada brusca"
+        AI "Som de erro grave"
+      }
+      LE "LEDs piscando em vermelho indicando erro"
+    }
+  }
+
+  sign PassagemLiberada "passagem liberada" {
+    E [1, -] {
+      C [par, tw] {
+        Cam "Pedestre não detectado"
+        L "Nenhum obstáculo na região do activity space"
+      }
+      C [par, tw] {
+        Cam "Pedestre detectado"
+        Map "Local da detecção fora do activity space"
+        L "Nenhum obstáculo na região do activity space"
+      }
+    }
+  }
+```
+
+### CARE Validation Rules
+
+- **Semantic rules** (warnings by default; blocking errors when **Strict Mode** is enabled):
+  - Every CARE block must contain at least 1 modality or nested block.
+  - `A` (*Assignment*) expects a single mandatory item (warns if `> 1`).
+  - `C`, `R`, and `E` expect at least 2 items (warns if `=== 1`).
+
+### Math Notation (`$$...$$`)
+
+Both `molic` and `care` diagrams support inline **KaTeX / LaTeX math** wrapped in double dollar signs (`$$...$$`), matching [Mermaid's math syntax](https://mermaid.ai/open-source/config/math.html). Formulas are rendered as MathML inside `<foreignObject>` so they work seamlessly in the browser and in SVG exports without external font stylesheets.
+
+```text
+%% Inside MoLIC-HRI
+scene Nav "Limit $$v_{max}$$" {
+  r: speed $$v \le 0.4\text{ m/s}$$
+}
+
+%% Inside CARE
+sign "reach $$\langle x_d, y_d \rangle$$" {
+  C [par, $$t_w$$] {
+    Map "Goal is $$\langle x_d, y_d \rangle$$"
+    Loc "Distance $$\sqrt{(x - x_d)^2} < 0.05$$"
+  }
+}
+```
+
 ### Manual Layout Comments
 
-Dragging nodes or edge labels in the IDE automatically appends/updates layout comments:
+Dragging MoLIC nodes, MoLIC edge labels, or CARE sign blocks in the IDE automatically saves positions as comments:
 
 ```text
 %% @pos Negotiate 240,180
@@ -112,9 +180,10 @@ Dragging nodes or edge labels in the IDE automatically appends/updates layout co
 
 ```ts
 import mermaid from 'mermaid';
-import { molicDiagram } from './src/molic';
+import { molicHriDiagrams } from './src/molic';
+// Or individually: import { molicDiagram, careDiagram } from './src/molic';
 
-await mermaid.registerExternalDiagrams([molicDiagram]);
+await mermaid.registerExternalDiagrams(molicHriDiagrams);
 mermaid.initialize({ startOnLoad: false });
 ```
 
@@ -141,4 +210,3 @@ npm run build:lib
 # Preview the production Web IDE build locally
 npm run preview
 ```
-

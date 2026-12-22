@@ -1,20 +1,42 @@
 import mermaid from 'mermaid';
 import type { Diagram } from 'mermaid/dist/Diagram.js';
 import { EXAMPLES } from './examples';
-import { db, MolicDiagnostic, molicDiagram, MolicValidationError, renderer } from './molic';
+import {
+  careDb,
+  careDiagram,
+  careRenderer,
+  db,
+  MolicDiagnostic,
+  molicDiagram,
+  MolicValidationError,
+  preserveLayoutComments,
+  renderer,
+} from './molic';
 import './style.css';
 
+type EditorTab = 'molic' | 'care';
+
 const STORAGE_CODE_KEY = 'molic_hri_ide_code_v1';
+const STORAGE_CARE_CODE_KEY = 'molic_hri_ide_care_code_v1';
+const STORAGE_MOLIC_FILENAME_KEY = 'molic_hri_ide_molic_filename_v1';
+const STORAGE_CARE_FILENAME_KEY = 'molic_hri_ide_care_filename_v1';
+const STORAGE_MOLIC_EXAMPLE_KEY = 'molic_hri_ide_molic_example_v1';
+const STORAGE_CARE_EXAMPLE_KEY = 'molic_hri_ide_care_example_v1';
+const STORAGE_TAB_KEY = 'molic_hri_ide_tab_v1';
 const STORAGE_EXAMPLE_KEY = 'molic_hri_ide_example_v1';
 const STORAGE_STRICT_KEY = 'molic_hri_ide_strict_v1';
 
 const codeEditor = document.getElementById('code-editor') as HTMLTextAreaElement;
 const lineGutter = document.getElementById('line-gutter') as HTMLDivElement;
 const exampleSelect = document.getElementById('example-select') as HTMLSelectElement;
+const currentFileNameInput = document.getElementById('current-file-name') as HTMLInputElement;
 const strictToggle = document.getElementById('strict-mode-toggle') as HTMLInputElement;
 const diagnosticsList = document.getElementById('diagnostics-list') as HTMLUListElement;
 const diagnosticsCount = document.getElementById('diagnostics-count') as HTMLSpanElement;
 const statusPill = document.getElementById('status-pill') as HTMLSpanElement;
+
+const tabMolic = document.getElementById('tab-molic') as HTMLButtonElement;
+const tabCare = document.getElementById('tab-care') as HTMLButtonElement;
 
 const previewViewport = document.getElementById('preview-viewport') as HTMLDivElement;
 const previewStage = document.getElementById('preview-stage') as HTMLDivElement;
@@ -33,6 +55,14 @@ const btnZoomOut = document.getElementById('btn-zoom-out') as HTMLButtonElement;
 const btnZoomReset = document.getElementById('btn-zoom-reset') as HTMLButtonElement;
 const btnZoomFit = document.getElementById('btn-zoom-fit') as HTMLButtonElement;
 
+let activeTab: EditorTab = 'molic';
+let molicBuffer = '';
+let careBuffer = '';
+let molicFileName = '';
+let careFileName = '';
+let molicExampleId = '';
+let careExampleId = '';
+
 let renderSeq = 0;
 let renderTimer: number | undefined;
 
@@ -47,6 +77,7 @@ let panStartY = 0;
 // Drag-and-drop item state
 interface DragItemState {
   kind: 'pos' | 'label';
+  diagramKind: EditorTab;
   id: string;
   startClientX: number;
   startClientY: number;
@@ -59,6 +90,70 @@ interface DragItemState {
 let dragItem: DragItemState | null = null;
 let dragRafId: number | null = null;
 
+function detectDiagramKind(source: string): EditorTab {
+  return /^\s*care\b/.test(source) ? 'care' : 'molic';
+}
+
+function getExportBaseName(rawName: string, fallback: string): string {
+  const withoutExt = rawName.trim().replace(/\.(molic|care|txt|mmd)$/i, '');
+  const safe = withoutExt.replace(/[\\/:*?"<>|]+/g, '_').trim();
+  return safe || fallback;
+}
+
+function getActiveExportName(kind: 'source' | 'svg' | 'png'): string {
+  const isCare = activeTab === 'care';
+  const activeExId = isCare ? careExampleId : molicExampleId;
+  const activeFileName = (isCare ? careFileName : molicFileName).trim();
+  const matchedExample = activeExId
+    ? EXAMPLES.find((e) => e.id === activeExId)
+    : undefined;
+
+  const isBuiltInUnrenamed = Boolean(
+    matchedExample && activeFileName === matchedExample.label
+  );
+
+  const fallback = isCare ? 'care-diagram' : 'molic-diagram';
+  const baseName = isBuiltInUnrenamed
+    ? matchedExample!.id
+    : getExportBaseName(activeFileName, fallback);
+
+  if (kind === 'source') {
+    const ext = isCare ? 'care' : 'molic';
+    return `${baseName}.${ext}`;
+  }
+  const suffix = isBuiltInUnrenamed && isCare ? '-care' : '';
+  return `${baseName}${suffix}.${kind}`;
+}
+
+function syncFileMetaUI(): void {
+  const isCareTab = activeTab === 'care';
+  const activeFile = isCareTab ? careFileName : molicFileName;
+  const activeExId = isCareTab ? careExampleId : molicExampleId;
+  currentFileNameInput.value = activeFile;
+  exampleSelect.value =
+    activeExId && EXAMPLES.some((e) => e.id === activeExId) ? activeExId : '';
+}
+
+function saveActiveBuffer(): void {
+  if (activeTab === 'care') {
+    careBuffer = codeEditor.value;
+    localStorage.setItem(STORAGE_CARE_CODE_KEY, careBuffer);
+  } else {
+    molicBuffer = codeEditor.value;
+    localStorage.setItem(STORAGE_CODE_KEY, molicBuffer);
+  }
+}
+
+function updateTabUI(): void {
+  const isCareTab = activeTab === 'care';
+  tabMolic.classList.toggle('active', !isCareTab);
+  tabMolic.setAttribute('aria-selected', String(!isCareTab));
+  tabCare.classList.toggle('active', isCareTab);
+  tabCare.setAttribute('aria-selected', String(isCareTab));
+  btnDownloadMolic.textContent = isCareTab ? 'Baixar .care' : 'Baixar .molic';
+  syncFileMetaUI();
+}
+
 function upsertLayoutComment(
   source: string,
   kind: 'pos' | 'label',
@@ -70,7 +165,7 @@ function upsertLayoutComment(
   const ry = Math.round(y);
   const commentLine = `  %% @${kind} ${id} ${rx},${ry}`;
   const escapedId = id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const lineRegex = new RegExp(`^\\s*%%\\s*@${kind}\\s+${escapedId}\\b.*$`, 'm');
+  const lineRegex = new RegExp(`^\\s*(?:%%\\s*)?@${kind}\\s+${escapedId}\\b.*$`, 'm');
 
   if (lineRegex.test(source)) {
     return source.replace(lineRegex, commentLine);
@@ -88,7 +183,7 @@ function stripLayoutComments(source: string): string {
   const lines = source.replace(/\r\n?/g, '\n').split('\n');
   const kept = lines.filter((line) => {
     const t = line.trim();
-    if (/^%%\s*@(pos|label)\s+/.test(t)) return false;
+    if (/^(?:%%\s*)?@(pos|label)\s+/.test(t)) return false;
     if (t === '%% Layout (posições manuais)') return false;
     return true;
   });
@@ -215,16 +310,18 @@ function renderDiagnostics(
 
 async function renderDiagram(autoFit = false): Promise<void> {
   const source = codeEditor.value;
-  localStorage.setItem(STORAGE_CODE_KEY, source);
+  saveActiveBuffer();
 
+  const diagramKind = detectDiagramKind(source);
+  const currentDb = diagramKind === 'care' ? careDb : db;
   const currentSeq = ++renderSeq;
-  const svgId = `molic-svg-${currentSeq}`;
+  const svgId = `${diagramKind}-svg-${currentSeq}`;
 
   try {
-    const result = await mermaid.render(svgId, source);
+    const result = await mermaid.render(svgId, preserveLayoutComments(source));
     if (currentSeq !== renderSeq) return;
     previewStage.innerHTML = result.svg;
-    renderDiagnostics(db.getDiagnostics());
+    renderDiagnostics(currentDb.getDiagnostics());
     if (autoFit) {
       fitToViewport();
     }
@@ -248,7 +345,7 @@ async function renderDiagram(autoFit = false): Promise<void> {
       const lineMatch = rawMessage.match(/Line\s+(\d+):\s*(.+)/i);
       const parsedLine = lineMatch ? Number(lineMatch[1]) : 1;
       const cleanMsg = lineMatch ? lineMatch[2] : rawMessage;
-      renderDiagnostics(db.getDiagnostics(), {
+      renderDiagnostics(currentDb.getDiagnostics(), {
         severity: 'error',
         code: 'PARSE_ERROR',
         message: cleanMsg,
@@ -263,6 +360,17 @@ function scheduleRender(): void {
   renderTimer = window.setTimeout(() => {
     void renderDiagram(false);
   }, 200);
+}
+
+function switchTab(nextTab: EditorTab): void {
+  if (activeTab === nextTab) return;
+  saveActiveBuffer();
+  activeTab = nextTab;
+  localStorage.setItem(STORAGE_TAB_KEY, activeTab);
+  codeEditor.value = activeTab === 'care' ? careBuffer : molicBuffer;
+  updateTabUI();
+  updateGutter();
+  void renderDiagram(true);
 }
 
 function getRenderedSvgElement(): SVGSVGElement | null {
@@ -288,7 +396,12 @@ function triggerDownload(blob: Blob, filename: string): void {
 }
 
 async function init(): Promise<void> {
-  // Populate examples dropdown
+  // Populate examples dropdown with a custom/imported placeholder option
+  const customOpt = document.createElement('option');
+  customOpt.value = '';
+  customOpt.textContent = '— Arquivo importado —';
+  exampleSelect.appendChild(customOpt);
+
   for (const ex of EXAMPLES) {
     const opt = document.createElement('option');
     opt.value = ex.id;
@@ -300,30 +413,62 @@ async function init(): Promise<void> {
   const savedStrict = localStorage.getItem(STORAGE_STRICT_KEY) === 'true';
   strictToggle.checked = savedStrict;
   db.setStrictMode(savedStrict);
+  careDb.setStrictMode(savedStrict);
 
   const savedExample = localStorage.getItem(STORAGE_EXAMPLE_KEY) || EXAMPLES[0].id;
-  const savedCode = localStorage.getItem(STORAGE_CODE_KEY);
+  const initialExample =
+    EXAMPLES.find((e) => e.id === savedExample) ?? EXAMPLES[0];
 
-  if (savedCode && savedCode.trim().length > 0) {
-    codeEditor.value = savedCode;
-    exampleSelect.value = EXAMPLES.some((e) => e.id === savedExample)
-      ? savedExample
-      : EXAMPLES[0].id;
-  } else {
-    const initial = EXAMPLES.find((e) => e.id === savedExample) ?? EXAMPLES[0];
-    exampleSelect.value = initial.id;
-    codeEditor.value = initial.code;
-  }
+  const savedMolic = localStorage.getItem(STORAGE_CODE_KEY);
+  const savedCare = localStorage.getItem(STORAGE_CARE_CODE_KEY);
 
+  molicBuffer =
+    savedMolic && savedMolic.trim().length > 0
+      ? savedMolic
+      : initialExample.code;
+  careBuffer =
+    savedCare && savedCare.trim().length > 0
+      ? savedCare
+      : initialExample.careCode;
+
+  const savedMolicEx = localStorage.getItem(STORAGE_MOLIC_EXAMPLE_KEY);
+  const savedCareEx = localStorage.getItem(STORAGE_CARE_EXAMPLE_KEY);
+  molicExampleId =
+    savedMolicEx !== null ? savedMolicEx : initialExample.id;
+  careExampleId =
+    savedCareEx !== null ? savedCareEx : initialExample.id;
+
+  const savedMolicFile = localStorage.getItem(STORAGE_MOLIC_FILENAME_KEY);
+  const savedCareFile = localStorage.getItem(STORAGE_CARE_FILENAME_KEY);
+  const molicMatchedEx = EXAMPLES.find((e) => e.id === molicExampleId);
+  const careMatchedEx = EXAMPLES.find((e) => e.id === careExampleId);
+  molicFileName =
+    savedMolicFile && savedMolicFile.trim().length > 0
+      ? savedMolicFile
+      : molicMatchedEx?.label ?? initialExample.label;
+  careFileName =
+    savedCareFile && savedCareFile.trim().length > 0
+      ? savedCareFile
+      : careMatchedEx?.label ?? initialExample.label;
+
+  const savedTab = localStorage.getItem(STORAGE_TAB_KEY);
+  activeTab = savedTab === 'care' ? 'care' : 'molic';
+
+  codeEditor.value = activeTab === 'care' ? careBuffer : molicBuffer;
+  updateTabUI();
   updateGutter();
 
-  await mermaid.registerExternalDiagrams([molicDiagram]);
+  await mermaid.registerExternalDiagrams([molicDiagram, careDiagram]);
   mermaid.initialize({
     startOnLoad: false,
     securityLevel: 'loose',
   });
 
   await renderDiagram(true);
+
+  // Tab switch events
+  tabMolic.addEventListener('click', () => switchTab('molic'));
+  tabCare.addEventListener('click', () => switchTab('care'));
 
   // Editor events
   codeEditor.addEventListener('input', () => {
@@ -348,20 +493,47 @@ async function init(): Promise<void> {
     }
   });
 
-  // Example selector
+  // Example selector updates both synchronized tabs
   exampleSelect.addEventListener('change', () => {
     const chosen = EXAMPLES.find((e) => e.id === exampleSelect.value);
     if (!chosen) return;
     localStorage.setItem(STORAGE_EXAMPLE_KEY, chosen.id);
-    codeEditor.value = chosen.code;
+    molicBuffer = chosen.code;
+    careBuffer = chosen.careCode;
+    molicExampleId = chosen.id;
+    careExampleId = chosen.id;
+    molicFileName = chosen.label;
+    careFileName = chosen.label;
+    localStorage.setItem(STORAGE_CODE_KEY, molicBuffer);
+    localStorage.setItem(STORAGE_CARE_CODE_KEY, careBuffer);
+    localStorage.setItem(STORAGE_MOLIC_EXAMPLE_KEY, molicExampleId);
+    localStorage.setItem(STORAGE_CARE_EXAMPLE_KEY, careExampleId);
+    localStorage.setItem(STORAGE_MOLIC_FILENAME_KEY, molicFileName);
+    localStorage.setItem(STORAGE_CARE_FILENAME_KEY, careFileName);
+    codeEditor.value = activeTab === 'care' ? careBuffer : molicBuffer;
+    syncFileMetaUI();
     updateGutter();
     void renderDiagram(true);
   });
 
-  // Strict mode toggle
+  // Editable active file name field
+  currentFileNameInput.addEventListener('input', () => {
+    const nextName = currentFileNameInput.value;
+    if (activeTab === 'care') {
+      careFileName = nextName;
+      localStorage.setItem(STORAGE_CARE_FILENAME_KEY, careFileName);
+    } else {
+      molicFileName = nextName;
+      localStorage.setItem(STORAGE_MOLIC_FILENAME_KEY, molicFileName);
+    }
+  });
+
+  // Strict mode toggle applies to both MoLIC and CARE validators
   strictToggle.addEventListener('change', () => {
-    db.setStrictMode(strictToggle.checked);
-    localStorage.setItem(STORAGE_STRICT_KEY, String(strictToggle.checked));
+    const strict = strictToggle.checked;
+    db.setStrictMode(strict);
+    careDb.setStrictMode(strict);
+    localStorage.setItem(STORAGE_STRICT_KEY, String(strict));
     void renderDiagram(false);
   });
 
@@ -373,25 +545,52 @@ async function init(): Promise<void> {
       updateGutter();
       void renderDiagram(true);
     } else {
-      db.clear();
+      const kind = detectDiagramKind(codeEditor.value);
+      if (kind === 'care') {
+        careDb.clear();
+      } else {
+        db.clear();
+      }
       void renderDiagram(true);
     }
   });
 
-  // Import / Export .molic & Copy Mermaid
+  // Import / Export & Copy Mermaid
   btnImport.addEventListener('click', () => importFileInput.click());
   importFileInput.addEventListener('change', async () => {
     const file = importFileInput.files?.[0];
     if (!file) return;
-    codeEditor.value = await file.text();
+    const text = await file.text();
+    const detected = detectDiagramKind(text);
+    if (detected === 'care') {
+      careBuffer = text;
+      careFileName = file.name;
+      careExampleId = '';
+      localStorage.setItem(STORAGE_CARE_CODE_KEY, careBuffer);
+      localStorage.setItem(STORAGE_CARE_FILENAME_KEY, careFileName);
+      localStorage.setItem(STORAGE_CARE_EXAMPLE_KEY, careExampleId);
+    } else {
+      molicBuffer = text;
+      molicFileName = file.name;
+      molicExampleId = '';
+      localStorage.setItem(STORAGE_CODE_KEY, molicBuffer);
+      localStorage.setItem(STORAGE_MOLIC_FILENAME_KEY, molicFileName);
+      localStorage.setItem(STORAGE_MOLIC_EXAMPLE_KEY, molicExampleId);
+    }
+    activeTab = detected;
+    localStorage.setItem(STORAGE_TAB_KEY, activeTab);
+    codeEditor.value = text;
+    updateTabUI();
     updateGutter();
     void renderDiagram(true);
     importFileInput.value = '';
   });
 
   btnDownloadMolic.addEventListener('click', () => {
-    const blob = new Blob([codeEditor.value], { type: 'text/plain;charset=utf-8' });
-    triggerDownload(blob, `${exampleSelect.value || 'diagrama'}.molic`);
+    const blob = new Blob([codeEditor.value], {
+      type: 'text/plain;charset=utf-8',
+    });
+    triggerDownload(blob, getActiveExportName('source'));
   });
 
   btnCopyMermaid.addEventListener('click', async () => {
@@ -410,7 +609,7 @@ async function init(): Promise<void> {
     if (!svg) return;
     const svgText = serializeSvg(svg);
     const blob = new Blob([svgText], { type: 'image/svg+xml;charset=utf-8' });
-    triggerDownload(blob, `${exampleSelect.value || 'molic-diagram'}.svg`);
+    triggerDownload(blob, getActiveExportName('svg'));
   });
 
   // Export PNG (2x resolution on white background)
@@ -436,19 +635,20 @@ async function init(): Promise<void> {
       ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
       canvas.toBlob((blob) => {
         if (blob) {
-          triggerDownload(blob, `${exampleSelect.value || 'molic-diagram'}.png`);
+          triggerDownload(blob, getActiveExportName('png'));
         }
       }, 'image/png');
     };
     img.src = svgUrl;
   });
 
-  // Drag-and-drop for nodes and edge labels
+  // Drag-and-drop for MoLIC nodes, MoLIC edge labels, and CARE signs
   previewStage.addEventListener('mousedown', (e) => {
     if (e.button !== 0) return;
     const target = e.target as Element | null;
     if (!target) return;
 
+    const diagramKind = detectDiagramKind(codeEditor.value);
     const nodeEl = target.closest('.molic-node') as SVGGElement | null;
     const labelEl = !nodeEl
       ? (target.closest('.molic-edge-label-group') as SVGGElement | null)
@@ -463,6 +663,7 @@ async function init(): Promise<void> {
       e.preventDefault();
       dragItem = {
         kind: 'pos',
+        diagramKind,
         id,
         startClientX: e.clientX,
         startClientY: e.clientY,
@@ -476,7 +677,7 @@ async function init(): Promise<void> {
       return;
     }
 
-    if (labelEl) {
+    if (labelEl && diagramKind === 'molic') {
       const id = labelEl.getAttribute('data-edge-id');
       const sx = Number(labelEl.getAttribute('data-x'));
       const sy = Number(labelEl.getAttribute('data-y'));
@@ -485,6 +686,7 @@ async function init(): Promise<void> {
       e.preventDefault();
       dragItem = {
         kind: 'label',
+        diagramKind: 'molic',
         id,
         startClientX: e.clientX,
         startClientY: e.clientY,
@@ -507,6 +709,14 @@ async function init(): Promise<void> {
     previewViewport.classList.add('is-panning');
   });
 
+  const redrawDuringDrag = (kind: EditorTab, svg: SVGSVGElement): void => {
+    if (kind === 'care') {
+      careRenderer.draw('', svg.id, '', { db: careDb } as unknown as Diagram);
+    } else {
+      renderer.draw('', svg.id, '', { db } as unknown as Diagram);
+    }
+  };
+
   window.addEventListener('mousemove', (e) => {
     if (dragItem) {
       const dxPx = e.clientX - dragItem.startClientX;
@@ -519,18 +729,21 @@ async function init(): Promise<void> {
       dragItem.lastX = nextX;
       dragItem.lastY = nextY;
 
-      if (dragItem.kind === 'pos') {
+      if (dragItem.diagramKind === 'care') {
+        careDb.setNodePosition(dragItem.id, nextX, nextY);
+      } else if (dragItem.kind === 'pos') {
         db.setNodePosition(dragItem.id, nextX, nextY);
       } else {
         db.setEdgeLabelPosition(dragItem.id, nextX, nextY);
       }
 
       if (dragRafId === null) {
+        const activeKind = dragItem.diagramKind;
         dragRafId = window.requestAnimationFrame(() => {
           dragRafId = null;
           const svg = getRenderedSvgElement();
           if (svg) {
-            renderer.draw('', svg.id, '', { db } as unknown as Diagram);
+            redrawDuringDrag(activeKind, svg);
           }
         });
       }
@@ -550,14 +763,16 @@ async function init(): Promise<void> {
       previewViewport.classList.remove('is-dragging-item');
 
       if (finished.moved) {
-        if (finished.kind === 'pos') {
+        if (finished.diagramKind === 'care') {
+          careDb.setNodePosition(finished.id, finished.lastX, finished.lastY);
+        } else if (finished.kind === 'pos') {
           db.setNodePosition(finished.id, finished.lastX, finished.lastY);
         } else {
           db.setEdgeLabelPosition(finished.id, finished.lastX, finished.lastY);
         }
         const svg = getRenderedSvgElement();
         if (svg) {
-          renderer.draw('', svg.id, '', { db } as unknown as Diagram);
+          redrawDuringDrag(finished.diagramKind, svg);
         }
         codeEditor.value = upsertLayoutComment(
           codeEditor.value,
@@ -567,7 +782,7 @@ async function init(): Promise<void> {
           finished.lastY
         );
         updateGutter();
-        localStorage.setItem(STORAGE_CODE_KEY, codeEditor.value);
+        saveActiveBuffer();
       }
       return;
     }
@@ -620,4 +835,3 @@ async function init(): Promise<void> {
 }
 
 void init();
-

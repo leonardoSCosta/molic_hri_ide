@@ -3,6 +3,14 @@ import * as d3 from 'd3';
 import type { Diagram } from 'mermaid/dist/Diagram.js';
 import type { DiagramRenderer } from 'mermaid/dist/diagram-api/types.js';
 import { db as defaultDb, MolicDB } from './db';
+import {
+  appendMathForeignObject,
+  estimateVisualLength,
+  hasMath,
+  hasTallMath,
+  renderMathHtml,
+  tokenizePreservingMath,
+} from './math';
 import { styles } from './styles';
 import { MolicEdge, MolicNode, SceneDialogItem } from './types';
 
@@ -40,22 +48,29 @@ const CHAR_WIDTH_REGULAR = 5.0;
 const CHAR_WIDTH_BOLD = 6.55;
 
 function estimateTextWidth(text: string, bold = false): number {
-  return text.length * (bold ? CHAR_WIDTH_BOLD : CHAR_WIDTH_REGULAR);
+  const len = hasMath(text) ? estimateVisualLength(text) : text.length;
+  return len * (bold ? CHAR_WIDTH_BOLD : CHAR_WIDTH_REGULAR);
+}
+
+function getLineHeight(text: string, base: number): number {
+  return hasTallMath(text) ? base + 8 : base;
 }
 
 function wrapText(text: string, maxChars: number): string[] {
   const trimmed = text.trim();
   if (!trimmed) return [''];
-  if (trimmed.length <= maxChars) return [trimmed];
+  if (estimateVisualLength(trimmed) <= maxChars) return [trimmed];
 
-  const words = trimmed.split(/\s+/);
+  const words = tokenizePreservingMath(trimmed);
   const lines: string[] = [];
   let current = '';
 
   for (const word of words) {
+    const wordLen = estimateVisualLength(word);
+    const currentLen = estimateVisualLength(current);
     if (!current) {
-      if (word.length > maxChars) {
-        // Hard split overly long token
+      if (!hasMath(word) && word.length > maxChars) {
+        // Hard split overly long plain token
         for (let i = 0; i < word.length; i += maxChars) {
           lines.push(word.slice(i, i + maxChars));
         }
@@ -63,11 +78,11 @@ function wrapText(text: string, maxChars: number): string[] {
       } else {
         current = word;
       }
-    } else if (current.length + 1 + word.length <= maxChars) {
+    } else if (currentLen + 1 + wordLen <= maxChars) {
       current = `${current} ${word}`;
     } else {
       lines.push(current);
-      if (word.length > maxChars) {
+      if (!hasMath(word) && word.length > maxChars) {
         for (let i = 0; i < word.length; i += maxChars) {
           lines.push(word.slice(i, i + maxChars));
         }
@@ -171,8 +186,12 @@ function measureNode(node: MolicNode, outgoingCount: number): NodeLayoutMeta {
         (acc, l) => Math.max(acc, estimateTextWidth(l, false)),
         0
       );
+      const totalLinesH = titleLines.reduce(
+        (acc, l) => acc + getLineHeight(l, 15),
+        0
+      );
       const width = Math.max(105, Math.min(200, Math.ceil(maxW + 24)));
-      const height = Math.max(40, titleLines.length * 15 + 20);
+      const height = Math.max(40, totalLinesH + 20);
       return {
         node,
         width,
@@ -192,8 +211,12 @@ function measureNode(node: MolicNode, outgoingCount: number): NodeLayoutMeta {
         (acc, l) => Math.max(acc, estimateTextWidth(l, false)),
         0
       );
-      const labelBoxW = Math.max(115, Math.min(185, Math.ceil(maxTextW + 20)));
-      const height = Math.max(32, titleLines.length * 15 + 12);
+      const totalLinesH = titleLines.reduce(
+        (acc, l) => acc + getLineHeight(l, 15),
+        0
+      );
+      const labelBoxW = Math.max(115, Math.min(220, Math.ceil(maxTextW + 20)));
+      const height = Math.max(32, totalLinesH + 12);
       const squareW = height;
       return {
         node,
@@ -224,15 +247,19 @@ function measureNode(node: MolicNode, outgoingCount: number): NodeLayoutMeta {
 
       const width = Math.max(
         168,
-        Math.min(240, Math.ceil(Math.max(maxTitleW + 26, maxBodyW + 24)))
+        Math.min(280, Math.ceil(Math.max(maxTitleW + 26, maxBodyW + 24)))
       );
-      const headerHeight = Math.max(24, titleLines.length * 15 + 10);
+      const totalTitleH = titleLines.reduce(
+        (acc, l) => acc + getLineHeight(l, 15),
+        0
+      );
+      const headerHeight = Math.max(24, totalTitleH + 10);
       const structExtra = node.struct ? 20 : 0;
-      const bodyLineHeight = 15;
-      const bodyHeight = Math.max(
-        28,
-        bodyLines.length * bodyLineHeight + 16 + structExtra
+      const totalBodyH = bodyLines.reduce(
+        (acc, l) => acc + getLineHeight(l.text, 15),
+        0
       );
+      const bodyHeight = Math.max(28, totalBodyH + 16 + structExtra);
       const footerHeight = 14;
       const height = headerHeight + bodyHeight + footerHeight;
 
@@ -274,9 +301,12 @@ function measureEdge(edge: MolicEdge): EdgeLayoutMeta {
     (acc, line) => Math.max(acc, estimateTextWidth(line, false)),
     0
   );
-  const labelWidth = labelLines.length > 0 ? Math.ceil(maxW + 14) : 0;
-  const labelHeight =
-    labelLines.length > 0 ? labelLines.length * 14 + 8 : 0;
+  const totalH = labelLines.reduce(
+    (acc, line) => acc + getLineHeight(line, 14),
+    0
+  );
+  const labelWidth = labelLines.length > 0 ? Math.ceil(maxW + 18) : 0;
+  const labelHeight = labelLines.length > 0 ? totalH + 8 : 0;
   return {
     edge,
     labelLines,
@@ -691,23 +721,89 @@ export const renderer: DiagramRenderer = {
       const pos = nodePosMap.get(node.id)!;
       const meta = nodeMetaMap.get(node.id)!;
 
-      const getEffectiveArrivalX = (e: MolicEdge): number => {
+      interface ArrivalSortKey {
+        group: number;
+        primary: number;
+        secondary: number;
+      }
+
+      const getArrivalSortKey = (e: MolicEdge): ArrivalSortKey => {
         const sourcePos = nodePosMap.get(e.source);
         const sourceMeta = nodeMetaMap.get(e.source);
-        if (!sourcePos || !sourceMeta) return 0;
+        if (!sourcePos || !sourceMeta) {
+          return { group: 2, primary: 0, secondary: 0 };
+        }
         const info = getBackEdgeInfo(sourcePos, pos, sourceMeta, meta, false);
         if (info.isBackEdge && info.detourX !== undefined) {
-          return info.detourX;
+          return {
+            group: info.detourX < pos.x ? 0 : 4,
+            primary: info.detourX,
+            secondary: 0,
+          };
         }
-        return (
+
+        const isCustom = Boolean(
+          activeDb.getNodePosition(e.source) ||
+            activeDb.getNodePosition(e.target)
+        );
+        const startX =
           outgoingSlots.get(e.source)?.get(e.id) ??
           (sourceMeta.node.type === 'feedback_process'
             ? getFeedbackSquareX(sourcePos, sourceMeta)
-            : sourcePos.x)
-        );
+            : sourcePos.x);
+        const startY = sourcePos.y + sourceMeta.height / 2;
+        const endY = pos.y - meta.height / 2;
+
+        let approachX = startX;
+        let bendY = (startY + endY) / 2;
+        let usedDagreLane = false;
+
+        if (!isCustom) {
+          const edgeLayout = g.edge(e.source, e.target, e.id);
+          const dagrePts = edgeLayout?.points?.map((p) => ({ x: p.x, y: p.y }));
+          if (dagrePts && dagrePts.length > 2) {
+            const interior = dagrePts
+              .slice(1, -1)
+              .filter((p) => p.y > startY + 8 && p.y < endY - 8);
+            if (interior.length > 0) {
+              const lastInterior = interior[interior.length - 1];
+              approachX = lastInterior.x;
+              bendY = Math.max(
+                lastInterior.y,
+                (lastInterior.y + endY) / 2 - 8
+              );
+              usedDagreLane = true;
+            }
+          }
+        }
+
+        // Left group: order lanes left-to-right (or lowest bendY first on custom routes)
+        if (approachX < pos.x - 10) {
+          return usedDagreLane
+            ? { group: 1, primary: approachX, secondary: -bendY }
+            : { group: 1, primary: -bendY, secondary: approachX };
+        }
+        // Center group: straight down ordered by approachX
+        if (Math.abs(approachX - pos.x) <= 10) {
+          return { group: 2, primary: approachX, secondary: bendY };
+        }
+        // Right group: highest horizontal bar (smallest bendY) gets leftmost port
+        // so upper bypass lines (e.g. ForkCruzamento -> RetomarNavegacao) never cross lower ones
+        return { group: 3, primary: bendY, secondary: approachX };
       };
 
-      inEdges.sort((a, b) => getEffectiveArrivalX(a) - getEffectiveArrivalX(b));
+      const sortKeys = new Map<string, ArrivalSortKey>();
+      for (const e of inEdges) {
+        sortKeys.set(e.id, getArrivalSortKey(e));
+      }
+
+      inEdges.sort((a, b) => {
+        const ka = sortKeys.get(a.id)!;
+        const kb = sortKeys.get(b.id)!;
+        if (ka.group !== kb.group) return ka.group - kb.group;
+        if (ka.primary !== kb.primary) return ka.primary - kb.primary;
+        return ka.secondary - kb.secondary;
+      });
       const slotMap = new Map<string, number>();
       const count = inEdges.length;
 
@@ -899,15 +995,29 @@ export const renderer: DiagramRenderer = {
           .attr('rx', 3)
           .attr('ry', 3);
 
-        const startY = -boxH / 2 + 13;
-        edgeMeta.labelLines.forEach((lineText, idx) => {
-          labelG
-            .append('text')
-            .attr('class', 'molic-edge-label-text')
-            .attr('x', 0)
-            .attr('y', startY + idx * 14)
-            .attr('text-anchor', 'middle')
-            .text(lineText);
+        let cursorY = -boxH / 2 + 4;
+        edgeMeta.labelLines.forEach((lineText) => {
+          const lh = getLineHeight(lineText, 14);
+          if (hasMath(lineText)) {
+            appendMathForeignObject(labelG, {
+              x: -boxW / 2,
+              y: cursorY,
+              width: boxW,
+              height: lh,
+              html: renderMathHtml(lineText),
+              align: 'center',
+              fontSize: 11,
+            });
+          } else {
+            labelG
+              .append('text')
+              .attr('class', 'molic-edge-label-text')
+              .attr('x', 0)
+              .attr('y', cursorY + lh / 2 + 3.5)
+              .attr('text-anchor', 'middle')
+              .text(lineText);
+          }
+          cursorY += lh;
         });
       }
     }
@@ -982,15 +1092,32 @@ export const renderer: DiagramRenderer = {
             .attr('ry', 8);
 
           if (meta.titleLines.length > 0) {
-            const firstY =
-              pos.y - ((meta.titleLines.length - 1) * 15) / 2 + 4;
-            meta.titleLines.forEach((line, idx) => {
-              ng.append('text')
-                .attr('class', 'molic-ubiquitous-label')
-                .attr('x', pos.x)
-                .attr('y', firstY + idx * 15)
-                .attr('text-anchor', 'middle')
-                .text(line);
+            const totalLinesH = meta.titleLines.reduce(
+              (acc, l) => acc + getLineHeight(l, 15),
+              0
+            );
+            let cursorY = pos.y - totalLinesH / 2;
+            meta.titleLines.forEach((line) => {
+              const lh = getLineHeight(line, 15);
+              if (hasMath(line)) {
+                appendMathForeignObject(ng, {
+                  x: left + 6,
+                  y: cursorY,
+                  width: meta.width - 12,
+                  height: lh,
+                  html: renderMathHtml(line),
+                  align: 'center',
+                  fontSize: 11.5,
+                });
+              } else {
+                ng.append('text')
+                  .attr('class', 'molic-ubiquitous-label')
+                  .attr('x', pos.x)
+                  .attr('y', cursorY + lh / 2 + 4)
+                  .attr('text-anchor', 'middle')
+                  .text(line);
+              }
+              cursorY += lh;
             });
           }
           break;
@@ -1015,15 +1142,32 @@ export const renderer: DiagramRenderer = {
             .attr('fill', '#000000');
 
           const labelCenterX = left + sqW + labelW / 2;
-          const firstY =
-            pos.y - ((meta.titleLines.length - 1) * 15) / 2 + 4;
-          meta.titleLines.forEach((line, idx) => {
-            ng.append('text')
-              .attr('class', 'molic-feedback-label')
-              .attr('x', labelCenterX)
-              .attr('y', firstY + idx * 15)
-              .attr('text-anchor', 'middle')
-              .text(line);
+          const totalLinesH = meta.titleLines.reduce(
+            (acc, l) => acc + getLineHeight(l, 15),
+            0
+          );
+          let cursorY = pos.y - totalLinesH / 2;
+          meta.titleLines.forEach((line) => {
+            const lh = getLineHeight(line, 15);
+            if (hasMath(line)) {
+              appendMathForeignObject(ng, {
+                x: left + sqW + 4,
+                y: cursorY,
+                width: labelW - 8,
+                height: lh,
+                html: renderMathHtml(line),
+                align: 'center',
+                fontSize: 11.5,
+              });
+            } else {
+              ng.append('text')
+                .attr('class', 'molic-feedback-label')
+                .attr('x', labelCenterX)
+                .attr('y', cursorY + lh / 2 + 4)
+                .attr('text-anchor', 'middle')
+                .text(line);
+            }
+            cursorY += lh;
           });
           break;
         }
@@ -1102,18 +1246,36 @@ export const renderer: DiagramRenderer = {
           //  .attr('y2', footerTopY);
 
           // Header title lines
-          const titleFirstY = top + 16;
-          meta.titleLines.forEach((line, idx) => {
-            ng.append('text')
-              .attr('class', 'molic-scene-title')
-              .attr('x', pos.x)
-              .attr('y', titleFirstY + idx * 15)
-              .attr('text-anchor', 'middle')
-              .text(line);
+          const totalTitleH = meta.titleLines.reduce(
+            (acc, l) => acc + getLineHeight(l, 15),
+            0
+          );
+          let titleCursorY = top + (meta.headerHeight - totalTitleH) / 2;
+          meta.titleLines.forEach((line) => {
+            const lh = getLineHeight(line, 15);
+            if (hasMath(line)) {
+              appendMathForeignObject(ng, {
+                x: left + 6,
+                y: titleCursorY,
+                width: meta.width - 12,
+                height: lh,
+                html: renderMathHtml(line),
+                align: 'center',
+                fontSize: 12,
+                fontWeight: 700,
+              });
+            } else {
+              ng.append('text')
+                .attr('class', 'molic-scene-title')
+                .attr('x', pos.x)
+                .attr('y', titleCursorY + lh / 2 + 4)
+                .attr('text-anchor', 'middle')
+                .text(line);
+            }
+            titleCursorY += lh;
           });
 
           // Optional struct badge (SEQ / XOR / AND) in top-right of body
-          let bodyTextTopY = headerBottomY + 18;
           if (meta.node.struct) {
             const badgeW = 34;
             const badgeH = 15;
@@ -1133,29 +1295,44 @@ export const renderer: DiagramRenderer = {
               .attr('y', badgeY + 11)
               .attr('text-anchor', 'middle')
               .text(meta.node.struct);
-            bodyTextTopY += 16;
           }
 
           // Dialog lines
-          meta.bodyLines.forEach((line, idx) => {
-            const lineY = bodyTextTopY + idx * 15;
-            ng.append('text')
-              .attr(
-                'class',
-                line.isSubdialogItem
-                  ? 'molic-scene-subdialog-title'
-                  : 'molic-scene-dialog'
-              )
-              .attr('x', left + 10)
-              .attr('y', lineY)
-              .attr('text-anchor', 'start')
-              .text(line.text);
+          let bodyCursorY = headerBottomY + 8 + (meta.node.struct ? 16 : 0);
+          meta.bodyLines.forEach((line) => {
+            const lh = getLineHeight(line.text, 15);
+            const lineMidY = bodyCursorY + lh / 2;
+            const availW = meta.width - 20 - (line.priority ? 26 : 0);
+            if (hasMath(line.text)) {
+              appendMathForeignObject(ng, {
+                x: left + 10,
+                y: bodyCursorY,
+                width: availW,
+                height: lh,
+                html: renderMathHtml(line.text),
+                align: 'left',
+                fontSize: 11.5,
+                fontWeight: line.isSubdialogItem ? 500 : 400,
+              });
+            } else {
+              ng.append('text')
+                .attr(
+                  'class',
+                  line.isSubdialogItem
+                    ? 'molic-scene-subdialog-title'
+                    : 'molic-scene-dialog'
+                )
+                .attr('x', left + 10)
+                .attr('y', lineMidY + 4)
+                .attr('text-anchor', 'start')
+                .text(line.text);
+            }
 
             if (line.priority) {
               const pW = 22;
               const pH = 13;
               const pX = left + meta.width - pW - 8;
-              const pY = lineY - 10;
+              const pY = lineMidY - 6.5;
               ng.append('rect')
                 .attr('class', 'molic-priority-badge-rect')
                 .attr('x', pX)
@@ -1171,6 +1348,7 @@ export const renderer: DiagramRenderer = {
                 .attr('text-anchor', 'middle')
                 .text(line.priority);
             }
+            bodyCursorY += lh;
           });
           break;
         }
