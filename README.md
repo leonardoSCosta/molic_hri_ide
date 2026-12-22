@@ -148,6 +148,25 @@ care
   - `A` (*Assignment*) expects a single mandatory item (warns if `> 1`).
   - `C`, `R`, and `E` expect at least 2 items (warns if `=== 1`).
 
+### Math Notation (`$$...$$`)
+
+Both `molic` and `care` diagrams support inline **KaTeX / LaTeX math** wrapped in double dollar signs (`$$...$$`), matching [Mermaid's math syntax](https://mermaid.ai/open-source/config/math.html). Formulas are rendered as MathML inside `<foreignObject>` so they work seamlessly in the browser and in SVG exports without external font stylesheets.
+
+```text
+%% Inside MoLIC-HRI
+scene Nav "Limit $$v_{max}$$" {
+  r: speed $$v \le 0.4\text{ m/s}$$
+}
+
+%% Inside CARE
+sign "reach $$\langle x_d, y_d \rangle$$" {
+  C [par, $$t_w$$] {
+    Map "Goal is $$\langle x_d, y_d \rangle$$"
+    Loc "Distance $$\sqrt{(x - x_d)^2} < 0.05$$"
+  }
+}
+```
+
 ### Manual Layout Comments
 
 Dragging MoLIC nodes, MoLIC edge labels, or CARE sign blocks in the IDE automatically saves positions as comments:

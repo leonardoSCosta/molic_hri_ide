@@ -88,5 +88,18 @@ export const careStyles = (): string => `
   .care-sign-node:hover {
     filter: drop-shadow(0 2px 5px rgba(37, 99, 235, 0.25));
   }
+
+  .molic-math-fo,
+  .care-math-fo {
+    font-family: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+    color: #111827;
+    pointer-events: none;
+    overflow: visible;
+  }
+
+  .molic-math math {
+    font-size: 1em;
+    font-family: "STIX Two Math", "Cambria Math", "Latin Modern Math", math, serif;
+  }
 `;
 

@@ -237,5 +237,27 @@ describe('CARE SVG Renderer', () => {
     expect(viewBox[2]).toBeGreaterThan(410);
     expect(viewBox[3]).toBeGreaterThan(220);
   });
+
+  it('renders KaTeX math expressions ($$...$$) inside CARE modalities, states, window, and action label', () => {
+    const dsl = `
+care
+  sign GoalSign "atingir $$\\langle x_d, y_d \\rangle$$" ($$s_0$$ -> $$s_1$$) {
+    C [par, $$t_w$$] {
+      Map "Destino é $$\\langle x_d, y_d \\rangle$$"
+      Loc "Distância $$\\sqrt{(x - x_d)^2} < 0.05$$"
+    }
+  }
+`;
+    parseCare(dsl, true);
+    document.body.innerHTML = '<svg id="test-care-math"></svg>';
+    careRenderer.draw(dsl, 'test-care-math', '11.4.0', {
+      db: careDb,
+    } as unknown as Diagram);
+
+    const svg = document.getElementById('test-care-math')!;
+    // 2 modalities + 1 window + 2 states + 1 action label
+    expect(svg.querySelectorAll('foreignObject.molic-math-container').length).toBe(6);
+    expect(svg.querySelectorAll('math').length).toBe(6);
+  });
 });
 

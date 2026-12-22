@@ -12,7 +12,7 @@ export default defineConfig({
       fileName: () => 'molic-mermaid.js',
     },
     rollupOptions: {
-      external: ['mermaid', 'd3', '@dagrejs/dagre'],
+      external: ['mermaid', 'd3', '@dagrejs/dagre', 'katex'],
     },
   },
 });

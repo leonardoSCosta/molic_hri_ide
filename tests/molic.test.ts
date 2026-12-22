@@ -400,5 +400,46 @@ molic
       }
     }
   });
+
+  it('renders KaTeX math expressions ($$...$$) via foreignObject MathML and escapes plain HTML chars', () => {
+    const dsl = `
+molic
+  opening Start
+  scene Vel "Limite $$v_{max}$$" {
+    r: velocidade $$v \\le 0.4\\text{ m/s}$$
+    d: modo normal
+  }
+  feedback_process Check "Distância $$\\sqrt{x^2 + y^2}$$"
+  closing End
+
+  Start --> Vel : es: {início}
+  Vel --> Check {
+    precond: {$$d < 1.0$$ e <timeout>}
+    es: {aproximação}
+  }
+  Check --> End : es: _
+`;
+    parseWithFreshDb(dsl, true);
+    document.body.innerHTML = '<svg id="test-svg-math"></svg>';
+    renderer.draw(dsl, 'test-svg-math', '11.4.0', {
+      db,
+    } as unknown as Diagram);
+
+    const svg = document.getElementById('test-svg-math')!;
+    const fos = svg.querySelectorAll('foreignObject.molic-math-container');
+    // Scene title, scene dialog, feedback_process label, and edge precond
+    expect(fos.length).toBe(4);
+    expect(svg.querySelectorAll('math').length).toBe(4);
+
+    // Plain dialog line without $$ remains standard SVG <text>
+    const plainTexts = Array.from(svg.querySelectorAll('text.molic-scene-dialog')).map(
+      (el) => el.textContent
+    );
+    expect(plainTexts).toContain('d: modo normal');
+
+    // Placeholder <timeout> must be escaped safely inside foreignObject XHTML
+    const serialized = svg.outerHTML;
+    expect(serialized).toContain('&lt;timeout&gt;');
+  });
 });
 

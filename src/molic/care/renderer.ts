@@ -1,6 +1,14 @@
 import * as d3 from 'd3';
 import type { Diagram } from 'mermaid/dist/Diagram.js';
 import type { DiagramRenderer } from 'mermaid/dist/diagram-api/types.js';
+import {
+  appendMathForeignObject,
+  estimateVisualLength,
+  hasMath,
+  hasTallMath,
+  renderMathHtml,
+  tokenizePreservingMath,
+} from '../math';
 import { careDb as defaultCareDb, CareDB } from './db';
 import { careStyles } from './styles';
 import { CareBlock, CareChild, CareModality, CareTopItem } from './types';
@@ -62,7 +70,12 @@ interface TopItemLayout {
 }
 
 function estimateTextWidth(text: string, bold = false): number {
-  return text.length * (bold ? CHAR_WIDTH_BOLD : CHAR_WIDTH_REGULAR);
+  const len = hasMath(text) ? estimateVisualLength(text) : text.length;
+  return len * (bold ? CHAR_WIDTH_BOLD : CHAR_WIDTH_REGULAR);
+}
+
+function getCareLineHeight(text: string, base = LINE_HEIGHT): number {
+  return hasTallMath(text) ? base + 8 : base;
 }
 
 function wrapDescriptionLines(
@@ -74,7 +87,7 @@ function wrapDescriptionLines(
     18,
     MODALITY_MAX_CHARS - modality.length - 1
   );
-  const words = quoted.split(/\s+/).filter(Boolean);
+  const words = tokenizePreservingMath(quoted);
   if (words.length === 0) return ['“”'];
 
   const lines: string[] = [];
@@ -82,9 +95,11 @@ function wrapDescriptionLines(
 
   for (const word of words) {
     const budget = lines.length === 0 ? firstBudget : MODALITY_MAX_CHARS;
+    const wordLen = estimateVisualLength(word);
+    const currentLen = estimateVisualLength(current);
     if (!current) {
       current = word;
-    } else if (current.length + 1 + word.length <= budget) {
+    } else if (currentLen + 1 + wordLen <= budget) {
       current = `${current} ${word}`;
     } else {
       lines.push(current);
@@ -114,13 +129,14 @@ function measureModality(modality: CareModality): ModalityLayout {
   const otherMaxW = lines
     .slice(1)
     .reduce((acc, l) => Math.max(acc, estimateTextWidth(l, false)), 0);
+  const totalH = lines.reduce((acc, l) => acc + getCareLineHeight(l), 0);
 
   return {
     kind: 'modality',
     modality,
     lines,
     width: Math.ceil(Math.max(firstLineW, otherMaxW) + 4),
-    height: Math.max(LINE_HEIGHT, lines.length * LINE_HEIGHT),
+    height: Math.max(LINE_HEIGHT, totalH),
   };
 }
 
@@ -208,6 +224,7 @@ function measureTopItem(item: CareTopItem): TopItemLayout {
 
   const actionLabel = item.actionLabel ?? '';
   const actionW = estimateTextWidth(actionLabel, false) + 24;
+  const actionExtraH = hasTallMath(actionLabel) ? 8 : 0;
   const stateSpan = Math.max(
     180,
     Math.round(blockLayout.width * 0.82),
@@ -218,7 +235,7 @@ function measureTopItem(item: CareTopItem): TopItemLayout {
   const blockOffsetX = (width - blockLayout.width) / 2;
   const blockOffsetY = 0;
   const stateCenterY = blockLayout.height + TRANSITION_LIFT + STATE_RADIUS;
-  const height = stateCenterY + STATE_RADIUS + ACTION_LABEL_OFFSET + 8;
+  const height = stateCenterY + STATE_RADIUS + ACTION_LABEL_OFFSET + 8 + actionExtraH;
 
   return {
     item,
@@ -245,36 +262,85 @@ function renderModality(
     .attr('transform', `translate(${x.toFixed(1)}, ${y.toFixed(1)})`);
 
   if (layout.lines.length === 0) {
-    g.append('text')
-      .attr('class', 'care-modality-text care-modality-name')
-      .attr('x', 0)
-      .attr('y', 12)
-      .text(layout.modality.modality);
+    if (hasMath(layout.modality.modality)) {
+      appendMathForeignObject(g, {
+        x: 0,
+        y: 0,
+        width: layout.width + 6,
+        height: getCareLineHeight(layout.modality.modality),
+        html: renderMathHtml(layout.modality.modality),
+        align: 'left',
+        fontSize: 12,
+        fontWeight: 700,
+        className: 'care-math-fo',
+      });
+    } else {
+      g.append('text')
+        .attr('class', 'care-modality-text care-modality-name')
+        .attr('x', 0)
+        .attr('y', 12)
+        .text(layout.modality.modality);
+    }
     return;
   }
 
-  const firstText = g
-    .append('text')
-    .attr('class', 'care-modality-text')
-    .attr('x', 0)
-    .attr('y', 12);
+  let cursorY = 0;
+  const firstLh = getCareLineHeight(layout.lines[0]);
 
-  firstText
-    .append('tspan')
-    .attr('class', 'care-modality-name')
-    .text(layout.modality.modality);
+  if (hasMath(layout.modality.modality) || hasMath(layout.lines[0])) {
+    const html = `<span style="font-weight:700;margin-right:4px;">${renderMathHtml(
+      layout.modality.modality
+    )}</span><span>${renderMathHtml(layout.lines[0])}</span>`;
+    appendMathForeignObject(g, {
+      x: 0,
+      y: cursorY,
+      width: layout.width + 12,
+      height: firstLh,
+      html,
+      align: 'left',
+      fontSize: 12,
+      className: 'care-math-fo',
+    });
+  } else {
+    const firstText = g
+      .append('text')
+      .attr('class', 'care-modality-text')
+      .attr('x', 0)
+      .attr('y', cursorY + firstLh / 2 + 4);
 
-  firstText
-    .append('tspan')
-    .attr('class', 'care-modality-desc')
-    .text(` ${layout.lines[0]}`);
+    firstText
+      .append('tspan')
+      .attr('class', 'care-modality-name')
+      .text(layout.modality.modality);
+
+    firstText
+      .append('tspan')
+      .attr('class', 'care-modality-desc')
+      .text(` ${layout.lines[0]}`);
+  }
+  cursorY += firstLh;
 
   for (let i = 1; i < layout.lines.length; i++) {
-    g.append('text')
-      .attr('class', 'care-modality-text care-modality-desc')
-      .attr('x', 0)
-      .attr('y', 12 + i * LINE_HEIGHT)
-      .text(layout.lines[i]);
+    const lh = getCareLineHeight(layout.lines[i]);
+    if (hasMath(layout.lines[i])) {
+      appendMathForeignObject(g, {
+        x: 0,
+        y: cursorY,
+        width: layout.width + 12,
+        height: lh,
+        html: renderMathHtml(layout.lines[i]),
+        align: 'left',
+        fontSize: 12,
+        className: 'care-math-fo',
+      });
+    } else {
+      g.append('text')
+        .attr('class', 'care-modality-text care-modality-desc')
+        .attr('x', 0)
+        .attr('y', cursorY + lh / 2 + 4)
+        .text(layout.lines[i]);
+    }
+    cursorY += lh;
   }
 }
 
@@ -344,12 +410,26 @@ function renderBlock(
       .text(layout.block.relation);
 
     if (layout.block.window) {
-      g.append('text')
-        .attr('class', 'care-window-text')
-        .attr('x', metaX)
-        .attr('y', by - 1)
-        .attr('text-anchor', 'start')
-        .text(layout.block.window);
+      if (hasMath(layout.block.window)) {
+        const winH = getCareLineHeight(layout.block.window, 14);
+        appendMathForeignObject(g, {
+          x: metaX,
+          y: by - winH + 2,
+          width: Math.max(24, layout.rightMetaWidth + 12),
+          height: winH,
+          html: renderMathHtml(layout.block.window),
+          align: 'left',
+          fontSize: 10,
+          className: 'care-math-fo',
+        });
+      } else {
+        g.append('text')
+          .attr('class', 'care-window-text')
+          .attr('x', metaX)
+          .attr('y', by - 1)
+          .attr('text-anchor', 'start')
+          .text(layout.block.window);
+      }
     }
   }
 
@@ -400,32 +480,60 @@ function renderTopItem(
     const sy = layout.stateCenterY;
 
     // Source state s
+    const fromLabel = layout.item.fromState || 's';
     g.append('circle')
       .attr('class', 'care-state-circle')
       .attr('cx', fromX)
       .attr('cy', sy)
       .attr('r', STATE_RADIUS);
 
-    g.append('text')
-      .attr('class', 'care-state-text')
-      .attr('x', fromX)
-      .attr('y', sy + 4.2)
-      .attr('text-anchor', 'middle')
-      .text(layout.item.fromState || 's');
+    if (hasMath(fromLabel)) {
+      appendMathForeignObject(g, {
+        x: fromX - STATE_RADIUS,
+        y: sy - STATE_RADIUS,
+        width: STATE_RADIUS * 2,
+        height: STATE_RADIUS * 2,
+        html: renderMathHtml(fromLabel),
+        align: 'center',
+        fontSize: 11.5,
+        className: 'care-math-fo',
+      });
+    } else {
+      g.append('text')
+        .attr('class', 'care-state-text')
+        .attr('x', fromX)
+        .attr('y', sy + 4.2)
+        .attr('text-anchor', 'middle')
+        .text(fromLabel);
+    }
 
     // Target state s'
+    const toLabel = layout.item.toState || "s'";
     g.append('circle')
       .attr('class', 'care-state-circle')
       .attr('cx', toX)
       .attr('cy', sy)
       .attr('r', STATE_RADIUS);
 
-    g.append('text')
-      .attr('class', 'care-state-text')
-      .attr('x', toX)
-      .attr('y', sy + 4.2)
-      .attr('text-anchor', 'middle')
-      .text(layout.item.toState || "s'");
+    if (hasMath(toLabel)) {
+      appendMathForeignObject(g, {
+        x: toX - STATE_RADIUS,
+        y: sy - STATE_RADIUS,
+        width: STATE_RADIUS * 2,
+        height: STATE_RADIUS * 2,
+        html: renderMathHtml(toLabel),
+        align: 'center',
+        fontSize: 11.5,
+        className: 'care-math-fo',
+      });
+    } else {
+      g.append('text')
+        .attr('class', 'care-state-text')
+        .attr('x', toX)
+        .attr('y', sy + 4.2)
+        .attr('text-anchor', 'middle')
+        .text(toLabel);
+    }
 
     // Transition arrow s -> s'
     g.append('line')
@@ -438,12 +546,26 @@ function renderTopItem(
 
     // Action label below transition arrow
     if (layout.item.actionLabel) {
-      g.append('text')
-        .attr('class', 'care-action-label')
-        .attr('x', layout.midX)
-        .attr('y', sy + ACTION_LABEL_OFFSET)
-        .attr('text-anchor', 'middle')
-        .text(layout.item.actionLabel);
+      if (hasMath(layout.item.actionLabel)) {
+        const lh = getCareLineHeight(layout.item.actionLabel, 18);
+        appendMathForeignObject(g, {
+          x: 0,
+          y: sy + 6,
+          width: layout.width,
+          height: lh,
+          html: renderMathHtml(layout.item.actionLabel),
+          align: 'center',
+          fontSize: 12,
+          className: 'care-math-fo',
+        });
+      } else {
+        g.append('text')
+          .attr('class', 'care-action-label')
+          .attr('x', layout.midX)
+          .attr('y', sy + ACTION_LABEL_OFFSET)
+          .attr('text-anchor', 'middle')
+          .text(layout.item.actionLabel);
+      }
     }
   }
 }
