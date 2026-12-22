@@ -7,6 +7,7 @@ import {
   careParser,
   careRenderer,
   MolicValidationError,
+  preserveLayoutComments,
 } from '../src/molic';
 
 function parseCare(source: string, strict = false) {
@@ -258,6 +259,21 @@ care
     // 2 modalities + 1 window + 2 states + 1 action label
     expect(svg.querySelectorAll('foreignObject.molic-math-container').length).toBe(6);
     expect(svg.querySelectorAll('math').length).toBe(6);
+  });
+
+  it('preserves %% @pos comments through Mermaid comment stripping for CARE diagrams', () => {
+    const ref = EXAMPLES.find((e) => e.id === 'referencia')!;
+    const source = `${ref.careCode}\n\n  %% @pos NotificarErroGrave 333,190`;
+    const preprocessed = preserveLayoutComments(source);
+    const afterCleanup = preprocessed
+      .replace(/^\s*%%(?!{)[^\n]+\n?/gm, '')
+      .trimStart();
+
+    parseCare(afterCleanup, true);
+    expect(careDb.getNodePosition('NotificarErroGrave')).toEqual({
+      x: 333,
+      y: 190,
+    });
   });
 });
 

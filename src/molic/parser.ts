@@ -233,32 +233,34 @@ export class MolicParser {
       const rawLine = lines[cursor.index];
       const trimmed = rawLine.trim();
 
-      // Parse layout metadata comments (%% @pos <id> <x>,<y> and %% @label <edge_id> <x>,<y>)
+      // Parse layout metadata directives (%% @pos/@label or bare @pos/@label)
+      const layoutPosMatch = trimmed.match(
+        /^(?:%%\s*)?@pos\s+([A-Za-z_][A-Za-z0-9_-]*)\s+(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*$/
+      );
+      if (layoutPosMatch) {
+        targetDb.setNodePosition(
+          layoutPosMatch[1],
+          Number(layoutPosMatch[2]),
+          Number(layoutPosMatch[3])
+        );
+        cursor.index += 1;
+        continue;
+      }
+      const layoutLabelMatch = trimmed.match(
+        /^(?:%%\s*)?@label\s+([A-Za-z_][A-Za-z0-9_-]*)\s+(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*$/
+      );
+      if (layoutLabelMatch) {
+        targetDb.setEdgeLabelPosition(
+          layoutLabelMatch[1],
+          Number(layoutLabelMatch[2]),
+          Number(layoutLabelMatch[3])
+        );
+        cursor.index += 1;
+        continue;
+      }
+
+      // Skip generic comments
       if (trimmed.startsWith('%%')) {
-        const posMatch = trimmed.match(
-          /^%%\s*@pos\s+([A-Za-z_][A-Za-z0-9_-]*)\s+(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*$/
-        );
-        if (posMatch) {
-          targetDb.setNodePosition(
-            posMatch[1],
-            Number(posMatch[2]),
-            Number(posMatch[3])
-          );
-          cursor.index += 1;
-          continue;
-        }
-        const labelMatch = trimmed.match(
-          /^%%\s*@label\s+([A-Za-z_][A-Za-z0-9_-]*)\s+(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*$/
-        );
-        if (labelMatch) {
-          targetDb.setEdgeLabelPosition(
-            labelMatch[1],
-            Number(labelMatch[2]),
-            Number(labelMatch[3])
-          );
-          cursor.index += 1;
-          continue;
-        }
         cursor.index += 1;
         continue;
       }

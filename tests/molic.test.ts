@@ -2,7 +2,13 @@
 import type { Diagram } from 'mermaid/dist/Diagram.js';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { EXAMPLES } from '../src/examples';
-import { db, MolicValidationError, parser, renderer } from '../src/molic';
+import {
+  db,
+  MolicValidationError,
+  parser,
+  preserveLayoutComments,
+  renderer,
+} from '../src/molic';
 
 function parseWithFreshDb(source: string, strict = false) {
   db.setStrictMode(strict);
@@ -538,6 +544,51 @@ molic
     ]);
     expect(endX(pTop2)).toBeLessThan(endX(pMid2));
     expect(endX(pMid2)).toBeLessThan(endX(pBot2));
+  });
+
+  it('preserves %% @pos and %% @label through Mermaid comment stripping', () => {
+    const corredor = EXAMPLES.find((e) => e.id === 'corredor')!;
+    const sourceWithLayout = `${corredor.code}
+
+  %% Layout (posições manuais)
+  %% @pos Start 589,61
+  %% @pos IniciarCorredor 600,240
+  %% @label edge_1 593,127
+  %% @pos RetomarNavegacao 402,1196
+  %% @pos End 402,1304`;
+
+    const preprocessed = preserveLayoutComments(sourceWithLayout);
+    // Line count must stay identical for accurate diagnostics
+    expect(preprocessed.split('\n').length).toBe(
+      sourceWithLayout.split('\n').length
+    );
+
+    // Simulate Mermaid's internal cleanupComments() regex
+    const afterMermaidCleanup = preprocessed
+      .replace(/^\s*%%(?!{)[^\n]+\n?/gm, '')
+      .trimStart();
+
+    parseWithFreshDb(afterMermaidCleanup, true);
+    expect(db.getNodePosition('Start')).toEqual({ x: 589, y: 61 });
+    expect(db.getNodePosition('IniciarCorredor')).toEqual({ x: 600, y: 240 });
+    expect(db.getNodePosition('RetomarNavegacao')).toEqual({ x: 402, y: 1196 });
+    expect(db.getNodePosition('End')).toEqual({ x: 402, y: 1304 });
+    expect(db.getEdgeLabelPosition('edge_1')).toEqual({ x: 593, y: 127 });
+
+    document.body.innerHTML = '<svg id="test-svg-corredor-pos"></svg>';
+    renderer.draw(afterMermaidCleanup, 'test-svg-corredor-pos', '11.4.0', {
+      db,
+    } as unknown as Diagram);
+
+    const svg = document.getElementById('test-svg-corredor-pos')!;
+    const startNode = svg.querySelector('[data-node-id="Start"]')!;
+    expect(startNode.getAttribute('data-x')).toBe('589.0');
+    expect(startNode.getAttribute('data-y')).toBe('61.0');
+    const lbl = svg.querySelector(
+      '[data-edge-id="edge_1"].molic-edge-label-group'
+    )!;
+    expect(lbl.getAttribute('data-x')).toBe('593.0');
+    expect(lbl.getAttribute('data-y')).toBe('127.0');
   });
 });
 

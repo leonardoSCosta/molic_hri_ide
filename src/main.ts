@@ -9,6 +9,7 @@ import {
   MolicDiagnostic,
   molicDiagram,
   MolicValidationError,
+  preserveLayoutComments,
   renderer,
 } from './molic';
 import './style.css';
@@ -164,7 +165,7 @@ function upsertLayoutComment(
   const ry = Math.round(y);
   const commentLine = `  %% @${kind} ${id} ${rx},${ry}`;
   const escapedId = id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const lineRegex = new RegExp(`^\\s*%%\\s*@${kind}\\s+${escapedId}\\b.*$`, 'm');
+  const lineRegex = new RegExp(`^\\s*(?:%%\\s*)?@${kind}\\s+${escapedId}\\b.*$`, 'm');
 
   if (lineRegex.test(source)) {
     return source.replace(lineRegex, commentLine);
@@ -182,7 +183,7 @@ function stripLayoutComments(source: string): string {
   const lines = source.replace(/\r\n?/g, '\n').split('\n');
   const kept = lines.filter((line) => {
     const t = line.trim();
-    if (/^%%\s*@(pos|label)\s+/.test(t)) return false;
+    if (/^(?:%%\s*)?@(pos|label)\s+/.test(t)) return false;
     if (t === '%% Layout (posições manuais)') return false;
     return true;
   });
@@ -317,7 +318,7 @@ async function renderDiagram(autoFit = false): Promise<void> {
   const svgId = `${diagramKind}-svg-${currentSeq}`;
 
   try {
-    const result = await mermaid.render(svgId, source);
+    const result = await mermaid.render(svgId, preserveLayoutComments(source));
     if (currentSeq !== renderSeq) return;
     previewStage.innerHTML = result.svg;
     renderDiagnostics(currentDb.getDiagnostics());

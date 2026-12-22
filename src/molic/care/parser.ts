@@ -176,9 +176,8 @@ function parseModality(trimmed: string, lineNum: number): CareModality {
 }
 
 function maybeConsumePosComment(trimmed: string, targetDb: CareDB): boolean {
-  if (!trimmed.startsWith('%%')) return false;
   const posMatch = trimmed.match(
-    /^%%\s*@pos\s+([A-Za-z_][A-Za-z0-9_-]*)\s+(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*$/
+    /^(?:%%\s*)?@pos\s+([A-Za-z_][A-Za-z0-9_-]*)\s+(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*$/
   );
   if (posMatch) {
     targetDb.setNodePosition(
@@ -186,8 +185,9 @@ function maybeConsumePosComment(trimmed: string, targetDb: CareDB): boolean {
       Number(posMatch[2]),
       Number(posMatch[3])
     );
+    return true;
   }
-  return true;
+  return trimmed.startsWith('%%');
 }
 
 function parseInlineBlockChildren(

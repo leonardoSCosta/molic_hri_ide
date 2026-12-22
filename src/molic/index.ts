@@ -33,6 +33,16 @@ export const molicHriDiagrams: ExternalDiagramDefinition[] = [
   careDiagram,
 ];
 
+/**
+ * Converts `%% @pos` and `%% @label` comments into bare `@pos`/`@label`
+ * directives before passing text to `mermaid.render()`, so Mermaid's internal
+ * `cleanupComments()` step does not strip manual layout metadata.
+ * Preserves 1-to-1 line numbering.
+ */
+export function preserveLayoutComments(source: string): string {
+  return source.replace(/^(\s*)%%\s*(@(?:pos|label)\s+.+)$/gm, '$1$2');
+}
+
 export {
   careDb,
   CareDB,
